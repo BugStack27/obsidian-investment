@@ -402,6 +402,15 @@
 	color: var(--text-warning);
 }
 
+/* 待确认记录行：可点击打开基金笔记，悬浮显示逐笔原因 */
+.inv-pending-line {
+	cursor: pointer;
+}
+
+.inv-pending-line:hover {
+	text-decoration: underline;
+}
+
 .inv-fund-card {
 	border: 1px solid var(--background-modifier-border);
 	border-radius: 10px;

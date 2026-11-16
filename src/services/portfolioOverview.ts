@@ -6,6 +6,7 @@ import { isFundNote, readFundNoteInfo } from '../utils/frontmatter';
 import { computeTrendChannelSignal, type SignalDetail } from '../utils/signalCalc';
 import { buildCashFlows, calcAnnualRate, xirr, type CashFlow } from '../utils/xirr';
 import { loadFundAnalysisResult, type FundLoadFailure } from './fundAnalysis';
+import { collectPendingRecords, type PendingRecordFund } from './pendingRecords';
 import { fetchRealtimeEstimates, type RealtimeEstimate } from './realtimeEstimate';
 import { RECENT_TRADE_DAYS, shiftDateKey } from './recentTrades';
 import { todayKey } from './signalAlerts';
@@ -119,8 +120,10 @@ export interface BuildFundCardsOptions {
 }
 
 /**
- * 一次性构建基金卡片 + 统一拉取当日估值。返回 {cards, estimates, annualized, recentTrades, failedFunds}。
+ * 一次性构建基金卡片 + 统一拉取当日估值。返回 {cards, estimates, annualized, recentTrades, failedFunds, pendingFunds}。
  * `computeSignals: false` 时不计算买卖信号（非交易日）。
+ * `pendingFunds` 为缺净值 / 缺字段而**被排除在持仓与收益之外**的记录（按基金聚合），
+ * 供汇总卡点名「有几笔、在哪只基金」；复用同一份 `resolved`，不额外读盘或请求。
  * `recentTrades` 为顺带收集的**近 `RECENT_TRADE_DAYS` 天**（自然日，含今天、不含未来日期）
  * 买入/卖出记录，供「近期操作」弹窗（含今日档）使用；复用本循环已加载的 `resolved`，
  * 不额外读盘、不额外请求净值。今日档为其 `date === today` 的子集，由弹窗派生。
@@ -138,6 +141,8 @@ export async function buildFundCards(
 	recentTrades: TodayTrade[];
 	/** 有记录但加载失败、未纳入统计的基金（按名称升序） */
 	failedFunds: FundLoadFailure[];
+	/** 缺净值 / 缺字段被排除在持仓与收益之外的记录（按基金聚合，未排序） */
+	pendingFunds: PendingRecordFund[];
 }> {
 	const computeSignals = options.computeSignals !== false;
 	// 入口处取一次今日与窗口起点，避免长循环跨零点导致同批数据混用两个日期
@@ -149,6 +154,7 @@ export async function buildFundCards(
 	const allFlows: CashFlow[] = [];
 	const recentTrades: TodayTrade[] = [];
 	const failedFunds: FundLoadFailure[] = [];
+	const pendingFunds: PendingRecordFund[] = [];
 
 	for (const file of app.vault.getMarkdownFiles()) {
 		const info = readFundNoteInfo(app.metadataCache.getFileCache(file)?.frontmatter);
@@ -190,6 +196,14 @@ export async function buildFundCards(
 				holdValue: s.holdAmount,
 			});
 		}
+
+		// 待确认记录（缺净值 / 缺字段）被排除在持仓与收益之外，聚合后由汇总卡点名
+		const pendingGroup = collectPendingRecords(resolved, {
+			code: info.code,
+			name: data.name,
+			filePath: file.path,
+		});
+		if (pendingGroup) pendingFunds.push(pendingGroup);
 
 		const holdingCost = s.avgCostPerShare;
 		const cumulativeCost = s.holdShares > 0 ? s.totalInvested / s.holdShares : null;
@@ -240,7 +254,7 @@ export async function buildFundCards(
 		cards.push({ ...p.card, signal });
 	}
 	failedFunds.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
-	return { cards, estimates, annualized: xirr(allFlows), recentTrades, failedFunds };
+	return { cards, estimates, annualized: xirr(allFlows), recentTrades, failedFunds, pendingFunds };
 }
 
 /**

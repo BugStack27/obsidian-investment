@@ -128,7 +128,14 @@ export class FundView extends ItemView {
 			}
 		}
 
-		const summaryRefs = renderSummaryCard(el, s.overview, s.failedFunds, this.failureHandlers());
+		const summaryRefs = renderSummaryCard(
+			el,
+			s.overview,
+			s.failedFunds,
+			this.failureHandlers(),
+			s.pendingRecords,
+			(fund) => openTradeNote(this.app, this.plugin.settings.openFundInEdit, fund.filePath),
+		);
 		if (summaryRefs.today) {
 			this.todayUnsub = this.plugin.store.todayMonitor.register({
 				valueEl: summaryRefs.today,

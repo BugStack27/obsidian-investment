@@ -13,6 +13,11 @@ import {
 } from '../services/portfolioOverview';
 import { fetchRealtimeEstimates, type RealtimeEstimate } from '../services/realtimeEstimate';
 import {
+    EMPTY_PENDING_RECORDS,
+    summarizePendingRecords,
+    type PendingRecordSummary,
+} from '../services/pendingRecords';
+import {
     RECENT_TRADE_DAYS,
     collectStockRecentTrades,
     shiftDateKey,
@@ -57,6 +62,11 @@ export interface StoreSnapshot {
 	 * 仅随全量刷新重算；盘中估值刷新沿用上一轮清单。
 	 */
 	failedFunds: FundLoadFailure[];
+	/**
+	 * 缺净值 / 缺字段而**被排除在持仓与收益之外**的记录：总笔数 + 按基金分组的明细。
+	 * 汇总卡据此点名（已有记录但总资产没变的原因）；仅随全量刷新重算。
+	 */
+	pendingRecords: PendingRecordSummary;
 	error?: string;
 }
 
@@ -84,6 +94,7 @@ export class InvestmentDataStore {
 		tradingDay: isWeekdayTradingFallback(),
 		recentTrades: [],
 		failedFunds: [],
+		pendingRecords: EMPTY_PENDING_RECORDS,
 		stocks: [],
 	};
 
@@ -120,17 +131,17 @@ export class InvestmentDataStore {
 			const tradingDay = await isTradingDayToday();
 			const today = todayKey();
 			const since = shiftDateKey(today, -(RECENT_TRADE_DAYS - 1));
-			const { cards, estimates, annualized, recentTrades: fundTrades, failedFunds } = await buildFundCards(
-				this.app,
-				this.plugin.settings.trendChannelConfig,
-				{ computeSignals: tradingDay },
-			);
+			const { cards, estimates, annualized, recentTrades: fundTrades, failedFunds, pendingFunds } =
+				await buildFundCards(this.app, this.plugin.settings.trendChannelConfig, {
+					computeSignals: tradingDay,
+				});
 			// 股票笔记不在基金卡片链路内，单独轻量扫描（行情仅取今日有记录的代码，60s 缓存）
 			const [stockTrades, stockPortfolio] = await Promise.all([
 				collectStockRecentTrades(this.app, { since, today }),
 				collectStockPortfolio(this.app),
 			]);
 			const recentTrades = sortRecentTrades([...fundTrades, ...stockTrades]);
+			const pendingRecords = summarizePendingRecords(pendingFunds);
 			const overview = summarizeFundCards(cards, annualized);
 			// 股票市值与累计收益并入总览；年化与今日盈亏保持基金口径
 			applyStockPortfolio(overview, stockPortfolio);
@@ -149,6 +160,7 @@ export class InvestmentDataStore {
 				tradingDay,
 				recentTrades,
 				failedFunds,
+				pendingRecords,
 				stocks: stockPortfolio.cards,
 			});
 		} catch (e) {
@@ -162,6 +174,7 @@ export class InvestmentDataStore {
 				tradingDay: this.state.tradingDay,
 				recentTrades: this.state.recentTrades,
 				failedFunds: this.state.failedFunds,
+				pendingRecords: this.state.pendingRecords,
 				stocks: this.state.stocks,
 				error: e instanceof Error ? e.message : String(e),
 			});
@@ -185,6 +198,7 @@ export class InvestmentDataStore {
 			tradingDay: this.state.tradingDay,
 			recentTrades: this.state.recentTrades,
 			failedFunds: this.state.failedFunds,
+			pendingRecords: this.state.pendingRecords,
 			stocks: this.state.stocks,
 		});
 	}

@@ -215,7 +215,12 @@ function annualFromStore(plugin: InvestmentPlugin, props: BlockProps): number {
 	);
 }
 
-/** 上次某类型操作：自交易日至今的净值涨跌幅（最新值优先用当日估值）及距今天数。无交易/当日无净值时返回 null */
+/**
+ * 上次某类型操作：自交易日至今的净值涨跌幅（最新值优先用当日估值）及距今天数。
+ * 分母取该笔交易的参考净值（即表格「参考净值」列），与最新净值的口径对称：
+ * 若拿最新净值当分母，买入 2.0 跌到 1.0 会显示 −100%，而真实区间只跌了 50%。
+ * 无交易 / 交易日无净值时返回 null。
+ */
 function calcLastOp(
 	type: 'buy' | 'sell',
 	props: BlockProps,
@@ -223,14 +228,15 @@ function calcLastOp(
 	const ofType = props.resolved.filter((t) => t.type === type && !t.pending);
 	if (ofType.length === 0 || props.navHistory.length === 0) return null;
 	const lastTx = ofType.sort((a, b) => b.date.localeCompare(a.date))[0]!;
-	const txNav = toNavByDate(props.navHistory).get(lastTx.date);
-	if (txNav == null) return null;
+	// 优先级：解析后的参考净值（非净值日已顺延）→ 当日净值；两者口径相同，只是前者覆盖顺延场景
+	const txNav = lastTx.nav ?? toNavByDate(props.navHistory).get(lastTx.date) ?? null;
+	if (txNav == null || txNav <= 0) return null;
 	const latestNav =
 		props.estimate && props.estimate.date === todayKey()
 			? props.estimate.gsz
 			: props.navHistory[props.navHistory.length - 1]!.netWorth;
 	if (latestNav == null || latestNav <= 0) return null;
-	const change = (latestNav - txNav) / latestNav;
+	const change = (latestNav - txNav) / txNav;
 	const days = Math.floor(
 		(Date.now() - new Date(lastTx.date + 'T00:00:00').getTime()) / 86_400_000,
 	);

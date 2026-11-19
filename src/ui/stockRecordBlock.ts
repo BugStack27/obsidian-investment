@@ -15,6 +15,7 @@ import {
 import { readStockNoteInfo } from '../utils/frontmatter';
 import { appendRecords, parseRecordSource, removeRecordAtLine, replaceRecordAtLine } from '../utils/recordParser';
 import { transformRecordBlock } from '../utils/recordMutation';
+import { isCurrentBlockRender, nextBlockRender } from '../utils/blockRenderGen';
 import {
 	className,
 	fmtMoney,
@@ -50,10 +51,12 @@ export function registerStockRecordBlock(plugin: InvestmentPlugin): void {
 		STOCK_RECORD_BLOCK_LANG,
 		async (source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) => {
 			disposeAllCharts();
+			const gen = nextBlockRender(el);
 			const file = ctx.sourcePath
 				? plugin.app.vault.getAbstractFileByPath(ctx.sourcePath)
 				: null;
 			if (!(file instanceof TFile)) {
+				el.empty();
 				el.addClass('inv-record-block');
 				el.createEl('p', { text: '无法定位当前笔记文件。', cls: 'inv-hint' });
 				return;
@@ -63,6 +66,7 @@ export function registerStockRecordBlock(plugin: InvestmentPlugin): void {
 			const parsed = parseRecordSource(source);
 
 			if (!info.code) {
+				el.empty();
 				el.addClass('inv-record-block');
 				el.createEl('p', {
 					text: '该记录块需要股票代码。请在笔记 frontmatter 添加 stock_code，并在 tags 中加入 stock-investment。',
@@ -71,12 +75,11 @@ export function registerStockRecordBlock(plugin: InvestmentPlugin): void {
 				return;
 			}
 
-			const quote = await fetchStockQuote(info.code);
-			renderStockBlock(plugin, el, {
+			const props: StockBlockProps = {
 				code: info.code,
 				filePath: file.path,
 				parsed,
-				quote,
+				quote: null,
 				onMutate: (transform) => {
 					return transformRecordBlock(plugin.app, file, transform, STOCK_RECORD_BLOCK_LANG)
 						.then(() => plugin.app.workspace.trigger('layout-change'))
@@ -85,7 +88,14 @@ export function registerStockRecordBlock(plugin: InvestmentPlugin): void {
 							throw e;
 						});
 				},
-			});
+			};
+			const hosts = renderStockShell(plugin, el, props);
+
+			// 表格等本地内容已渲染，行情返回后再补名称与统计
+			props.quote = await fetchStockQuote(info.code);
+			if (!isCurrentBlockRender(el, gen)) return;
+			hosts.name.textContent = props.quote?.name ?? props.code;
+			renderStockStats(hosts.stats, props);
 		},
 	);
 }
@@ -100,16 +110,37 @@ interface StockBlockProps {
 	onMutate: (transform: (inner: string) => string) => Promise<void>;
 }
 
-function renderStockBlock(plugin: InvestmentPlugin, el: HTMLElement, props: StockBlockProps): void {
+interface StockHosts {
+	/** 标题里的股票名称，行情返回后补成真实名称 */
+	name: HTMLElement;
+	stats: HTMLElement;
+}
+
+/**
+ * 先渲染不依赖行情的本地部分：标题、K 线卡、操作按钮与交易表格。
+ * 行情返回后再由 renderStockStats 补统计，接口慢时也先看得到本地记录。
+ */
+function renderStockShell(plugin: InvestmentPlugin, el: HTMLElement, props: StockBlockProps): StockHosts {
 	el.empty();
 	el.addClass('inv-record-block');
 
 	const header = el.createDiv({ cls: 'inv-stock-header' });
-	header.createDiv({ text: props.quote?.name ?? props.code, cls: 'inv-stock-name' });
+	const name = header.createDiv({ text: props.quote?.name ?? props.code, cls: 'inv-stock-name' });
 	header.createDiv({ text: props.code, cls: 'inv-stock-code' });
 
 	renderUnparsedHint(el, props.parsed.unparsed);
 
+	const stats = el.createDiv({ cls: 'inv-record-stats' });
+	stats.createEl('p', { text: '加载中…（正在获取行情）', cls: 'inv-hint' });
+
+	renderKlineCard(el, props.code, props.parsed.entries.map((e) => e.tx));
+	addActionButtons(plugin, el, props);
+	renderStockTable(plugin, el, props);
+	return { name, stats };
+}
+
+function renderStockStats(el: HTMLElement, props: StockBlockProps): void {
+	el.empty();
 	const summary = summarizeStockHolding(props.parsed.entries, props.quote);
 	const quoteOk = props.quote != null;
 	// 总收益卡只在口径与持仓盈亏分叉时出现：有卖出回款或分红才拉开差距，
@@ -154,10 +185,6 @@ function renderStockBlock(plugin: InvestmentPlugin, el: HTMLElement, props: Stoc
 			: []),
 	];
 	renderStatGrid(el, stats);
-
-	renderKlineCard(el, props.code, props.parsed.entries.map((e) => e.tx));
-	addActionButtons(plugin, el, props);
-	renderStockTable(plugin, el, props);
 }
 
 /** 当前股票笔记对应的锁定目标（表格行编辑与快捷按钮共用，避免两处构造漂移） */

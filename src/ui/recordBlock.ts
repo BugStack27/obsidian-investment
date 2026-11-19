@@ -10,6 +10,7 @@ import {
 	type BlockAttrs,
 } from '../utils/blockAttrs';
 import { locateBlockAttrs } from '../utils/recordBlockLocate';
+import { isCurrentBlockRender, nextBlockRender } from '../utils/blockRenderGen';
 import {
 	appendRecords,
 	parseRecordSource,
@@ -46,58 +47,63 @@ export function registerRecordBlock(plugin: InvestmentPlugin): void {
 	plugin.registerMarkdownCodeBlockProcessor(
 			RECORD_BLOCK_LANG,
 		async (source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) => {
+			const gen = nextBlockRender(el);
 			const file = ctx.sourcePath
 				? plugin.app.vault.getAbstractFileByPath(ctx.sourcePath)
 				: null;
-			const frontmatter =
-				file instanceof TFile ? plugin.app.metadataCache.getFileCache(file)?.frontmatter : undefined;
-			const info = readFundNoteInfo(frontmatter);
-			const parsed = parseRecordSource(source);
-
-			let navHistory: NetWorthRecord[] = [];
-			let error = '';
-			if (info.code) {
-				try {
-					navHistory = await fetchFundNavHistory(info.code);
-				} catch (e) {
-					error = e instanceof Error ? e.message : String(e);
-				}
-			}
-			const resolved = resolvePending(
-				parsed.entries.map((e) => e.tx),
-				toNavByDate(navHistory),
-			);
-			const summary = info.code ? summarizeHolding(resolved, navHistory) : null;
-			const estimate = info.code
-				? (await fetchRealtimeEstimates([info.code])).get(info.code) ?? null
-				: null;
-
 			if (!(file instanceof TFile)) {
+				el.empty();
+				el.addClass('inv-record-block');
 				el.createEl('p', { text: '无法定位当前笔记文件。', cls: 'inv-hint' });
 				return;
 			}
-
+			const frontmatter = plugin.app.metadataCache.getFileCache(file)?.frontmatter;
+			const info = readFundNoteInfo(frontmatter);
+			const parsed = parseRecordSource(source);
 			const attrs = await readBlockAttrs(plugin.app, file, ctx, el, source);
+			if (!isCurrentBlockRender(el, gen)) return;
 
-		renderBlock(plugin, el, {
-			parsed,
-			resolved,
-			summary,
-			estimate,
-			navHistory,
-			info,
-			attrs,
-			error,
-			file,
-			onMutate: (transform) => {
-				return transformRecordBlock(plugin.app, file, transform)
-					.then(() => plugin.app.workspace.trigger('layout-change'))
-					.catch((e) => {
-						new Notice(`写回记录失败：${e instanceof Error ? e.message : String(e)}`);
-						throw e;
-					});
-			},
-			});
+			const props: BlockProps = {
+				parsed,
+				// 净值未到前先按本地记录解析：缺金额/份额的行标记待确认，表格立即可见
+				resolved: resolvePending(parsed.entries.map((e) => e.tx), new Map()),
+				summary: null,
+				estimate: null,
+				navHistory: [],
+				info,
+				attrs,
+				error: '',
+				file,
+				onMutate: (transform) => {
+					return transformRecordBlock(plugin.app, file, transform)
+						.then(() => plugin.app.workspace.trigger('layout-change'))
+						.catch((e) => {
+							new Notice(`写回记录失败：${e instanceof Error ? e.message : String(e)}`);
+							throw e;
+						});
+				},
+			};
+			const hosts = renderShell(plugin, el, props);
+			if (!hosts || !info.code) return;
+			const code = info.code;
+
+			// 净值与盘中行情并行拉取；本地表格已渲染，两者返回后再补统计与图表
+			const estimatePromise = fetchRealtimeEstimates([code]);
+			let navHistory: NetWorthRecord[] = [];
+			let error = '';
+			try {
+				navHistory = await fetchFundNavHistory(code);
+			} catch (e) {
+				error = e instanceof Error ? e.message : String(e);
+			}
+			props.navHistory = navHistory;
+			props.error = error;
+			props.resolved = resolvePending(parsed.entries.map((e) => e.tx), toNavByDate(navHistory));
+			props.summary = summarizeHolding(props.resolved, navHistory);
+			props.estimate = (await estimatePromise).get(code) ?? null;
+
+			if (!isCurrentBlockRender(el, gen)) return;
+			fillLoaded(plugin, hosts, props);
 		},
 	);
 }
@@ -157,7 +163,17 @@ function renderAttrHints(el: HTMLElement, attrs: BlockAttrs): void {
 	}
 }
 
-function renderBlock(plugin: InvestmentPlugin, el: HTMLElement, props: BlockProps): void {
+interface BlockHosts {
+	stats: HTMLElement;
+	charts: HTMLElement;
+	table: HTMLElement;
+}
+
+/**
+ * 先渲染不依赖网络的本地部分：属性/坏行提示、操作按钮、交易表格与加载提示。
+ * 净值与行情返回后再由 fillLoaded 补统计和图表，接口慢时不会整块空白。
+ */
+function renderShell(plugin: InvestmentPlugin, el: HTMLElement, props: BlockProps): BlockHosts | null {
 	disposeAllCharts();
 	el.empty();
 	el.addClass('inv-record-block');
@@ -168,16 +184,28 @@ function renderBlock(plugin: InvestmentPlugin, el: HTMLElement, props: BlockProp
 			text: '该记录块需要基金代码。请在笔记 frontmatter 添加 fund_code，并在 tags 中加入 fund-investment。',
 			cls: 'inv-hint',
 		});
-		return;
+		return null;
 	}
 
 	renderUnparsedHint(el, props.parsed.unparsed);
 
-	if (props.error) {
-		el.createEl('p', { text: `净值获取失败：${props.error}`, cls: 'inv-hint' });
-	}
+	const stats = el.createDiv({ cls: 'inv-record-stats' });
+	stats.createEl('p', { text: '加载中…（正在获取净值与盘中行情）', cls: 'inv-hint' });
+	addActionButtons(el, plugin, props);
+	const charts = el.createDiv({ cls: 'inv-record-charts' });
+	const table = el.createDiv({ cls: 'inv-record-tables' });
+	renderTable(table, props, plugin);
+	return { stats, charts, table };
+}
 
-	if (props.summary) {
+/** 净值/行情返回后补齐统计与图表，并刷新表格里依赖净值的「参考净值」列 */
+function fillLoaded(plugin: InvestmentPlugin, hosts: BlockHosts, props: BlockProps): void {
+	const summary = props.summary;
+	hosts.stats.empty();
+	if (props.error) {
+		hosts.stats.createEl('p', { text: `净值获取失败：${props.error}`, cls: 'inv-hint' });
+	}
+	if (summary) {
 		const lastYear = props.navHistory.length > 0
 			? calcLastYearProfit(props.navHistory, props.resolved)
 			: null;
@@ -187,21 +215,27 @@ function renderBlock(plugin: InvestmentPlugin, el: HTMLElement, props: BlockProp
 			new DcaCompareModal(plugin, {
 				navHistory: props.navHistory,
 				resolved: props.resolved,
-				summary: props.summary,
+				summary,
 				code: props.info.code,
 			}).open();
 		};
-		renderStatGrid(el, summaryStats(props.summary, props.estimate, lastYear, lastOp, annualFromStore(plugin, props), dca, openDcaCompare));
+		renderStatGrid(hosts.stats, summaryStats(summary, props.estimate, lastYear, lastOp, annualFromStore(plugin, props), dca, openDcaCompare));
 	}
 
-	addActionButtons(el, plugin, props);
-	renderCharts(plugin, el, {
+	hosts.table.empty();
+	renderTable(hosts.table, props, plugin);
+
+	hosts.charts.empty();
+	if (props.error) {
+		hosts.charts.createEl('p', { text: '净值获取失败，走势图暂不可用。', cls: 'inv-chart-empty' });
+		return;
+	}
+	renderCharts(plugin, hosts.charts, {
 		navHistory: props.navHistory,
 		resolved: props.resolved,
-		summary: props.summary,
+		summary,
 		code: props.info.code,
 	});
-	renderTable(el, props, plugin);
 }
 
 /** 年化：优先复用数据中枢已算好的 fund-card annual（统一口径），数据中枢尚未就绪时本地兜底 */

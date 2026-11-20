@@ -43,6 +43,7 @@ Fund records use `type,date,amount[,shares][,fee][,note]`; stock records use `ty
 | 打开基金汇总侧栏 | Open the portfolio sidebar (fund and stock cards; also on the ribbon) |
 | 打开指标分析 | Trend-channel and indicator analysis for the current fund |
 | 在当前笔记插入 fund-record 买卖代码块 | Insert an empty `fund-record` block with a commented template |
+| 在当前笔记插入 stock-record 买卖代码块 | Insert an empty `stock-record` block with a commented template |
 | 查看近期操作 | List buy / sell records for today / 7 / 30 / 90 days (funds and stocks) |
 | 加减仓 | Record one add / reduce / dividend transaction against any fund or stock |
 
@@ -143,7 +144,7 @@ buy,2026-07-08,1000
 #### 股票（A 股）
 
 1. 在目标笔记的 frontmatter 写入 `stock_code`（6 位股票代码），并在 `tags` 中加入 `stock-investment`。
-2. 在笔记中插入一个 `stock-record` 代码块。
+2. 在笔记中插入一个 `stock-record` 代码块（可用命令「在当前笔记插入 stock-record 买卖代码块」）。
 3. 代码块里的每一行是一条交易记录，格式为 CSV：`type,date,金额,数量[,手续费][,备注]`。
 
 ```stock-record
@@ -180,6 +181,7 @@ sell,2026-07-20,3000,50
 | 打开基金汇总侧栏 | 打开左侧侧栏的汇总视图（基金 + 股票卡片，ribbon 上也有图表图标） |
 | 打开指标分析 | 当前基金的趋势通道与指标分析弹窗 |
 | 在当前笔记插入 fund-record 买卖代码块 | 插入一个带注释的空模板 |
+| 在当前笔记插入 stock-record 买卖代码块 | 插入一个带注释的空模板 |
 | 查看近期操作 | 弹窗按今日 / 7 / 30 / 90 天窗口列出买入 / 卖出记录（基金 + 股票），今日档额外展示持有金额 |
 | 加减仓 | 弹窗记录一笔加仓 / 减仓 / 分红：可选基金或股票、日期与类型，写回对应笔记 |
 

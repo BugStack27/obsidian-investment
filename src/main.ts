@@ -21,6 +21,11 @@ import { openTradeNote } from './ui/tradeList';
 import { fmtMoney, fmtPercent, fmtSignedMoney, profitColor } from './utils/format';
 import { isFundNote, isStockNote, readFundNoteInfo, readStockNoteInfo } from './utils/frontmatter';
 import { appendTxToFile } from './utils/recordMutation';
+import {
+	FUND_RECORD_BLOCK_TEMPLATE,
+	STOCK_RECORD_BLOCK_TEMPLATE,
+	insertRecordBlockAtCursor,
+} from './utils/recordTemplate';
 
 export default class InvestmentPlugin extends Plugin {
 	settings!: InvestmentSettings;
@@ -108,11 +113,16 @@ export default class InvestmentPlugin extends Plugin {
 			name: '在当前笔记插入 fund-record 买卖代码块',
 			editorCallback: (editor) => {
 				if (!editor) return;
-				const end = editor.posToOffset(editor.getCursor());
-				const source = editor.getValue();
-				const head = source.slice(0, end);
-				const tail = source.slice(end);
-				editor.setValue(`${head}\n\`\`\`${RECORD_BLOCK_LANG}\n# 每行一条：type,date,金额[,份额][,手续费][,备注]\n\`\`\`\n${tail}`);
+				insertRecordBlockAtCursor(editor, FUND_RECORD_BLOCK_TEMPLATE);
+			},
+		});
+
+		this.addCommand({
+			id: 'insert-stock-record-block',
+			name: '在当前笔记插入 stock-record 买卖代码块',
+			editorCallback: (editor) => {
+				if (!editor) return;
+				insertRecordBlockAtCursor(editor, STOCK_RECORD_BLOCK_TEMPLATE);
 			},
 		});
 
@@ -247,9 +257,7 @@ export default class InvestmentPlugin extends Plugin {
 			'',
 			`# ${pick.name}`,
 			'',
-			'```' + RECORD_BLOCK_LANG,
-			'# 每行一条：type,date,金额[,份额][,手续费][,备注]',
-			'```',
+			FUND_RECORD_BLOCK_TEMPLATE,
 			'',
 		].join('\n');
 
@@ -283,9 +291,7 @@ export default class InvestmentPlugin extends Plugin {
 			'',
 			`# ${pick.name}`,
 			'',
-			'```' + STOCK_RECORD_BLOCK_LANG,
-			'# 每行一条：type,date,金额,数量[,手续费][,备注]',
-			'```',
+			STOCK_RECORD_BLOCK_TEMPLATE,
 			'',
 		].join('\n');
 

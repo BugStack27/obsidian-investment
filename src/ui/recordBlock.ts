@@ -440,7 +440,13 @@ async function openEditModal(
 			resolveAvailableShares: async () =>
 				(props.summary?.holdShares ?? 0) + (tx.type === 'sell' ? tx.shares : 0),
 		},
-		(updated) => props.onMutate((inner) => replaceRecordAtLine(inner, lineIdx, updated) ?? inner),
+		(updated) =>
+			props.onMutate((inner) => {
+				// 块内行号已偏移时不能原样写回并谎报保存成功，与股票侧一致直接报错
+				const next = replaceRecordAtLine(inner, lineIdx, updated);
+				if (next == null) throw new Error('该记录已不存在，可能已被其他改动移除');
+				return next;
+			}),
 	).open();
 }
 

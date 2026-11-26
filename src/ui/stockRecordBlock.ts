@@ -4,6 +4,7 @@ import {
 	fetchStockKline,
 	fetchStockQuote,
 	type StockKlinePeriod,
+	type StockKlinePoint,
 	type StockQuote,
 } from '../services/stockSdk';
 import {
@@ -260,7 +261,21 @@ function renderKlineCard(el: HTMLElement, code: string, transactions: Transactio
 		body.empty();
 		body.createEl('p', { text: '加载中…', cls: 'inv-chart-empty' });
 
-		const points = await fetchStockKline(code, period);
+		let points: StockKlinePoint[];
+		try {
+			points = await fetchStockKline(code, period);
+		} catch {
+			if (gen !== generation) return;
+			body.empty();
+			body.createEl('p', { text: '获取走势数据失败，请稍后重试。', cls: 'inv-chart-empty' });
+			const retry = body.createEl('button', {
+				cls: 'inv-chart-preset',
+				text: '重试',
+				attr: { type: 'button' },
+			});
+			retry.addEventListener('click', () => void render(period));
+			return;
+		}
 		if (gen !== generation) return;
 
 		disposeChart(chart);

@@ -318,33 +318,33 @@ export interface StockKlinePoint {
 	volume: number;
 }
 
-/** 拉取股票前复权 K 线（日/周/月），按日期升序；30min 缓存 */
+/**
+ * 拉取股票前复权 K 线（日/周/月），按日期升序；30min 缓存。
+ * 上游失败抛错，由调用方区分「失败」与「无数据」；空结果不写缓存，
+ * 避免偶发空响应被当成「该股没有行情」锁定半小时。
+ */
 export async function fetchStockKline(
 	code: string,
 	period: StockKlinePeriod = 'daily',
 ): Promise<StockKlinePoint[]> {
-	return caching(
-		stockKlineCache,
-		`${code}:${period}`,
-		30 * 60 * 1000,
-		async () => {
-			try {
-				const klines = await getStockSdk().kline.cn(code, { period, adjust: 'qfq' });
-				const points = klines
-					.filter((k) => k.open != null && k.close != null && k.high != null && k.low != null)
-					.map((k) => ({
-						date: k.date,
-						open: k.open!,
-						close: k.close!,
-						high: k.high!,
-						low: k.low!,
-						volume: k.volume ?? 0,
-					}));
-				points.sort((a, b) => a.date.localeCompare(b.date));
-				return points;
-			} catch {
-				return [];
-			}
-		},
-	);
+	const key = `${code}:${period}`;
+	const hit = stockKlineCache.get(key);
+	if (hit && hit.expireAt > Date.now()) return hit.value;
+
+	const klines = await getStockSdk().kline.cn(code, { period, adjust: 'qfq' });
+	const points = klines
+		.filter((k) => k.open != null && k.close != null && k.high != null && k.low != null)
+		.map((k) => ({
+			date: k.date,
+			open: k.open!,
+			close: k.close!,
+			high: k.high!,
+			low: k.low!,
+			volume: k.volume ?? 0,
+		}));
+	points.sort((a, b) => a.date.localeCompare(b.date));
+	if (points.length > 0) {
+		stockKlineCache.set(key, { expireAt: Date.now() + 30 * 60 * 1000, value: points });
+	}
+	return points;
 }

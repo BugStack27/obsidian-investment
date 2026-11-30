@@ -46,6 +46,8 @@ export interface FundCard {
 	name: string;
 	filePath: string;
 	holdAmount: number;
+	/** 持有份额：为 0 表示已清仓（卡片显示「已清仓」，不展示涨跌幅） */
+	holdShares: number;
 	/** 累计投入 = Σ买入 − Σ卖出 */
 	totalInvested: number;
 	totalProfit: number;
@@ -214,6 +216,7 @@ export async function buildFundCards(
 				name: data.name,
 				filePath: file.path,
 				holdAmount: s.holdAmount,
+				holdShares: s.holdShares,
 				totalInvested: s.totalInvested,
 				totalProfit: s.totalProfit,
 				totalProfitRate: s.totalProfitRate,

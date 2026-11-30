@@ -185,18 +185,24 @@ export class FundView extends ItemView {
 
 		const stats = root.createDiv({ cls: 'inv-fund-card-stats' });
 
+		// 份额为 0 视为已清仓：不展示涨跌幅与盘中估值，与股票卡片口径一致
+		const cleared = card.holdShares <= 0;
 		const change = stats.createDiv({ cls: 'inv-fund-card-cell' });
 		const changeLabel = change.createDiv({
-			text: estimate ? '盘中估值' : card.navDate ? card.navDate.slice(5) : '昨收',
+			text: estimate && !cleared ? '盘中估值' : card.navDate ? card.navDate.slice(5) : '昨收',
 			cls: 'inv-fund-card-label',
 		});
 		const changeVal = change.createDiv({
-			text: estimate ? fmtPercent(estimate.gszzl / 100, 2, true) : fmtPercent(card.todayChange, 2, true),
+			text: cleared
+				? '—'
+				: estimate
+					? fmtPercent(estimate.gszzl / 100, 2, true)
+					: fmtPercent(card.todayChange, 2, true),
 			cls: 'inv-fund-card-value',
 		});
-		changeVal.style.color = profitColor(estimate ? estimate.gszzl : card.todayChange);
+		if (!cleared) changeVal.style.color = profitColor(estimate ? estimate.gszzl : card.todayChange);
 		const changeSub = change.createDiv({
-			text: estimate ? `${estimate.gsz.toFixed(4)} ${estimate.gztime}` : '',
+			text: cleared ? '已清仓' : estimate ? `${estimate.gsz.toFixed(4)} ${estimate.gztime}` : '',
 			cls: 'inv-fund-card-label',
 		});
 
@@ -210,7 +216,7 @@ export class FundView extends ItemView {
 		const annualVal = annual.createDiv({ text: fmtPercent(card.annual, 2, true), cls: 'inv-fund-card-value' });
 		annualVal.style.color = profitColor(card.annual);
 
-		this.estimateCells.set(card.code, { label: changeLabel, value: changeVal, sub: changeSub });
+		if (!cleared) this.estimateCells.set(card.code, { label: changeLabel, value: changeVal, sub: changeSub });
 
 		return root;
 	}

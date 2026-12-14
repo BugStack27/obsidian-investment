@@ -89,6 +89,8 @@ export class FundView extends ItemView {
 	}
 
 	private renderSnapshot(s: StoreSnapshot): void {
+		// 价格提醒只影响状态栏与提醒弹窗，侧栏卡片无需重建
+		if (s.change === 'alerts') return;
 		// 盘中估值刷新：只原地更新各卡片估值单元格，避免整卡重绘闪烁
 		if (s.change === 'estimate') {
 			this.updateEstimateCells(s.estimates);

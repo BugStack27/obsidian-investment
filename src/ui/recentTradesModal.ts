@@ -46,8 +46,8 @@ export class RecentTradesModal extends Modal {
 		this.bodyEl = this.contentEl.createDiv({ cls: 'inv-today-body' });
 
 		this.storeUnsub = this.plugin.store.subscribe((s) => {
-			// 盘中估值刷新不影响操作记录；其余变更（全量重建/状态变更）需要重绘
-			if (s.change === 'estimate') return;
+			// 盘中估值与价格提醒刷新不影响操作记录；其余变更（全量重建/状态变更）需要重绘
+			if (s.change === 'estimate' || s.change === 'alerts') return;
 			this.render();
 		});
 		this.render();

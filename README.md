@@ -11,6 +11,7 @@ An Obsidian plugin that records fund and A-share trades directly inside your not
 - **Charts** — NAV trend chart with cost line and trade markers, yearly profit chart, "manual trades vs weekly DCA" comparison chart, and daily / weekly / monthly K-line charts for stocks with actual buy-sell points marked.
 - **Sidebar overview** — sidebar cards for every fund and stock, and a status bar showing total assets, cumulative profit, annualised return and today's profit.
 - **Intraday estimate and signals** — during the trading session the plugin pulls real-time estimates every 60 seconds, and after 13:00 it flags buy / sell signals based on the trend channel and your cost line; each signal can be confirmed or ignored, and that state only lasts for the day.
+- **Stock price alerts** — set a below-threshold price and an optional reason in a stock note's frontmatter (`stock_alert_below` / `stock_alert_reason`) or via the bell button on the record block. During the trading session the plugin checks quotes every 60 seconds; when the price falls below, it raises a notice and a status-bar bell badge, and one dialog lists every monitored stock with its current price, threshold and reason. Each stock is notified at most once per day.
 - **Batch import / export** — paste CSV or pick a `.csv` file; Chinese and English headers are both recognised, key fields are extracted, duplicates and other funds' rows are skipped, and all records can be downloaded as CSV.
 
 ## Installation
@@ -45,6 +46,8 @@ Fund records use `type,date,amount[,shares][,fee][,note]`; stock records use `ty
 | 在当前笔记插入 fund-record 买卖代码块 | Insert an empty `fund-record` block with a commented template |
 | 在当前笔记插入 stock-record 买卖代码块 | Insert an empty `stock-record` block with a commented template |
 | 查看近期操作 | List buy / sell records for today / 7 / 30 / 90 days (funds and stocks) |
+| 查看价格提醒 | List monitored stocks with current price, threshold, reason and trigger state |
+| 设置当前股票价格提醒 | Set or clear the below-threshold alert for the current stock note |
 | 加减仓 | Record one add / reduce / dividend transaction against any fund or stock |
 
 ## Settings
@@ -156,6 +159,8 @@ sell,2026-07-20,3000,50
 
 代码块会渲染成持仓汇总（最新价、持仓数量、持仓成本、持仓市值与盈亏；**有过卖出或分红时额外显示「总收益」**，把已卖出回款与分红一并累计，口径与基金侧一致：总收益 = 持仓市值 − 净投入 + 累计分红，收益率分母为累计买入金额）＋ K 线走势图（日线/周线/月线，可选）＋ 交易记录表格，右上角提供 **加仓 / 减仓 / 分红** 按钮（默认预填最新价）与 **导出全部记录**（下载含股票代码的 CSV，与基金侧口径一致）。K 线上会标记实际买入/卖出点位。
 
+**价格下破提醒**：在股票笔记 frontmatter 写入 `stock_alert_below`（如 `12.50`）和可选的 `stock_alert_reason`，或点记录块右上角的铃铛按钮设置。交易时段每 60 秒比对一次行情，现价低于阈值时发系统通知并在状态栏显示铃铛徽标；命令「查看价格提醒」或点击徽标可查看监控总数、已跌破数量，以及每只的现价 / 提醒价 / 理由。每只股票每天最多通知一次；停牌或无行情时显示「行情不可用」，不会误触发。
+
 ### 功能
 
 #### 基金
@@ -183,6 +188,8 @@ sell,2026-07-20,3000,50
 | 在当前笔记插入 fund-record 买卖代码块 | 插入一个带注释的空模板 |
 | 在当前笔记插入 stock-record 买卖代码块 | 插入一个带注释的空模板 |
 | 查看近期操作 | 弹窗按今日 / 7 / 30 / 90 天窗口列出买入 / 卖出记录（基金 + 股票），今日档额外展示持有金额 |
+| 查看价格提醒 | 弹窗列出监控中的股票，含现价、提醒价、理由与触发状态 |
+| 设置当前股票价格提醒 | 为当前股票笔记设置或关闭价格下破提醒 |
 | 加减仓 | 弹窗记录一笔加仓 / 减仓 / 分红：可选基金或股票、日期与类型，写回对应笔记 |
 
 文件管理器右键文件夹时还提供「添加基金」「添加股票」菜单（分别创建基金 / 股票笔记）。

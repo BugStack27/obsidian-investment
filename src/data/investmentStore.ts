@@ -26,12 +26,22 @@ import {
 import { todayKey, type SignalItem, type SignalStatus } from '../services/signalAlerts';
 import { fetchFundNavHistory } from '../services/stockSdk';
 import { collectStockPortfolio, type StockCard } from '../services/stockPortfolio';
+import { evaluatePriceAlerts } from '../services/priceAlerts';
 import { type TodayTrade } from '../services/todayTrades';
 import { isTradingDayToday, isTradingSession, isWeekdayTradingFallback } from '../services/tradingCalendar';
 import { type SignalStatusRecord } from '../settings';
+import {
+	EMPTY_PRICE_ALERTS,
+	buildPriceAlertSnapshot,
+	notifiedCodesFor,
+	pickNewlyTriggered,
+	withNotifiedCodes,
+	type PriceAlertItem,
+	type PriceAlertSnapshot,
+} from '../utils/priceAlertCalc';
 
-/** 数据变更类型：full=全量重建，estimate=盘中估值刷新，status=信号处理状态变更 */
-export type StoreChange = 'full' | 'estimate' | 'status';
+/** 数据变更类型：full=全量重建，estimate=盘中估值刷新，status=信号处理状态变更，alerts=价格提醒评估 */
+export type StoreChange = 'full' | 'estimate' | 'status' | 'alerts';
 
 /** 对外不可变快照 */
 export interface StoreSnapshot {
@@ -67,6 +77,16 @@ export interface StoreSnapshot {
 	 * 汇总卡据此点名（已有记录但总资产没变的原因）；仅随全量刷新重算。
 	 */
 	pendingRecords: PendingRecordSummary;
+	/**
+	 * 价格下破提醒的当前评估结果（含未持仓的自选股，按触发在前 → 名称排序）。
+	 * 全量刷新与交易时段定时评估都会更新；基金卡片不改写。
+	 */
+	priceAlerts: PriceAlertSnapshot;
+	/**
+	 * 本轮评估中首次跌破且当天尚未通知的股票，供状态栏弹系统通知。
+	 * 仅 full / alerts 变更携带；其它变更下为 undefined。
+	 */
+	newlyTriggeredPriceAlerts?: PriceAlertItem[];
 	error?: string;
 }
 
@@ -83,6 +103,7 @@ export class InvestmentDataStore {
 	private readonly listeners = new Set<(s: StoreSnapshot) => void>();
 	private readonly today = new EstimateTodayMonitor();
 	private seq = 0;
+	private alertSeq = 0;
 	private lastFullAt = 0;
 	private state: StoreSnapshot = {
 		change: 'full',
@@ -96,6 +117,7 @@ export class InvestmentDataStore {
 		failedFunds: [],
 		pendingRecords: EMPTY_PENDING_RECORDS,
 		stocks: [],
+		priceAlerts: EMPTY_PRICE_ALERTS,
 	};
 
 	constructor(plugin: InvestmentPlugin) {
@@ -135,10 +157,12 @@ export class InvestmentDataStore {
 				await buildFundCards(this.app, this.plugin.settings.trendChannelConfig, {
 					computeSignals: tradingDay,
 				});
-			// 股票笔记不在基金卡片链路内，单独轻量扫描（行情仅取今日有记录的代码，60s 缓存）
-			const [stockTrades, stockPortfolio] = await Promise.all([
+			// 股票笔记不在基金卡片链路内，单独轻量扫描（行情仅取今日有记录的代码，60s 缓存）；
+			// 价格提醒配置与行情一并评估，供状态栏与监控清单使用
+			const [stockTrades, stockPortfolio, priceAlertItems] = await Promise.all([
 				collectStockRecentTrades(this.app, { since, today }),
 				collectStockPortfolio(this.app),
+				evaluatePriceAlerts(this.app),
 			]);
 			const recentTrades = sortRecentTrades([...fundTrades, ...stockTrades]);
 			const pendingRecords = summarizePendingRecords(pendingFunds);
@@ -149,6 +173,8 @@ export class InvestmentDataStore {
 			applyEstimatedTodayProfit(overview, sumEstimatedTodayProfit(cards, estimates));
 			const signals = toSignalItems(cards);
 			if (seq !== this.seq) return;
+			const priceAlerts = buildPriceAlertSnapshot(priceAlertItems);
+			const newlyTriggeredPriceAlerts = await this.markPriceAlertsNotified(priceAlertItems);
 			this.today.setCards(cards);
 			this.today.render(estimates);
 			this.emit({
@@ -162,6 +188,8 @@ export class InvestmentDataStore {
 				failedFunds,
 				pendingRecords,
 				stocks: stockPortfolio.cards,
+				priceAlerts,
+				newlyTriggeredPriceAlerts,
 			});
 		} catch (e) {
 			if (seq !== this.seq) return;
@@ -176,6 +204,7 @@ export class InvestmentDataStore {
 				failedFunds: this.state.failedFunds,
 				pendingRecords: this.state.pendingRecords,
 				stocks: this.state.stocks,
+				priceAlerts: this.state.priceAlerts,
 				error: e instanceof Error ? e.message : String(e),
 			});
 		}
@@ -200,16 +229,60 @@ export class InvestmentDataStore {
 			failedFunds: this.state.failedFunds,
 			pendingRecords: this.state.pendingRecords,
 			stocks: this.state.stocks,
+			priceAlerts: this.state.priceAlerts,
 		});
 	}
 
 	/**
-	 * 定时驱动：交易时段每 tick 走轻量估值刷新；距上次全量超过一小时则补一次全量。
+	 * 价格提醒独立评估：交易时段由定时驱动每 60s 调用；弹窗打开时可 force 一次。
+	 * 只更新 `priceAlerts` 与状态栏，不改写基金卡片与操作记录。
+	 */
+	async refreshPriceAlerts(force = false): Promise<void> {
+		if (!force && !isTradingSession()) return;
+		const seq = ++this.alertSeq;
+		const items = await evaluatePriceAlerts(this.app);
+		if (seq !== this.alertSeq) return;
+		const newlyTriggeredPriceAlerts = await this.markPriceAlertsNotified(items);
+		this.emit({
+			...this.state,
+			change: 'alerts',
+			priceAlerts: buildPriceAlertSnapshot(items),
+			newlyTriggeredPriceAlerts,
+			// 定时评估不携带上一轮全量刷新的错误，避免每 60s 重复广播
+			error: undefined,
+		});
+	}
+
+	/**
+	 * 标记本轮首次跌破的股票为「当天已通知」并返回这批条目；无新增时返回空数组。
+	 * 先同步更新内存中的设置再落盘，避免并发评估重复通知；落盘失败只影响重载后的去重。
+	 */
+	private async markPriceAlertsNotified(items: PriceAlertItem[]): Promise<PriceAlertItem[]> {
+		const today = todayKey();
+		const notified = notifiedCodesFor(this.plugin.settings.priceAlertNotifyRecord, today);
+		const fresh = pickNewlyTriggered(items, notified);
+		if (fresh.length === 0) return [];
+		this.plugin.settings.priceAlertNotifyRecord = withNotifiedCodes(
+			this.plugin.settings.priceAlertNotifyRecord,
+			today,
+			fresh.map((item) => item.code),
+		);
+		try {
+			await this.plugin.saveSettings();
+		} catch {
+			// 落盘失败时内存记录仍生效，本进程内不会重复通知
+		}
+		return fresh;
+	}
+
+	/**
+	 * 定时驱动：交易时段每 tick 走轻量估值刷新与价格提醒评估；距上次全量超过一小时则补一次全量。
 	 * 由插件以 ~60s 间隔调用。
 	 */
 	tick(): void {
 		const now = Date.now();
 		void this.refreshEstimates();
+		void this.refreshPriceAlerts();
 		if (now - this.lastFullAt >= 60 * 60 * 1000) {
 			this.lastFullAt = now;
 			void this.refresh();

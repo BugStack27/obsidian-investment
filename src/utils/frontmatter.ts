@@ -1,4 +1,5 @@
 import type { FrontMatterCache } from 'obsidian';
+import { parseAlertBelow } from './priceAlertCalc';
 
 export const TAG = 'fund-investment';
 export const STOCK_TAG = 'stock-investment';
@@ -40,17 +41,33 @@ export function isFundNote(code: string | null, hasFundTag: boolean): boolean {
 export interface StockNoteInfo {
 	code: string | null;
 	hasStockTag: boolean;
+	/** 价格下破提醒阈值：未配置或非法为 null */
+	alertBelow: number | null;
+	/** 设定该价格的理由（可空） */
+	alertReason: string;
+}
+
+/** 提醒理由按单行文本读取：数字等非字符串类型同样转成文本 */
+function readAlertReason(raw: unknown): string {
+	if (typeof raw === 'string') return raw.trim();
+	if (typeof raw === 'number') return String(raw);
+	return '';
 }
 
 /** 从文件的 frontmatter 读取股票代码与股票标签标记；股票代码不做补位（支持 600519 / sh600519 等） */
 export function readStockNoteInfo(frontmatter?: FrontMatterCache | null): StockNoteInfo {
-	if (!frontmatter) return { code: null, hasStockTag: false };
+	if (!frontmatter) return { code: null, hasStockTag: false, alertBelow: null, alertReason: '' };
 	const raw: unknown =
 		(frontmatter as Record<string, unknown>)['stock_code'] ??
 		(frontmatter as Record<string, unknown>)['stockCode'];
 	const code = typeof raw === 'string' || typeof raw === 'number' ? String(raw).trim() : '';
 	const tags = normalizeTags(frontmatter.tags);
-	return { code: code || null, hasStockTag: tags.includes(STOCK_TAG) };
+	return {
+		code: code || null,
+		hasStockTag: tags.includes(STOCK_TAG),
+		alertBelow: parseAlertBelow((frontmatter as Record<string, unknown>)['stock_alert_below']),
+		alertReason: readAlertReason((frontmatter as Record<string, unknown>)['stock_alert_reason']),
+	};
 }
 
 /** 判断文件是否命中股票笔记的展示条件 */

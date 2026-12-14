@@ -36,6 +36,7 @@ import {
 } from './charts/echartsInit';
 import { PositionTradeModal } from './positionTradeModal';
 import { ConfirmModal } from './confirmModal';
+import { PriceAlertEditModal } from './priceAlertModal';
 import { downloadCsv, transactionsToCsv } from '../utils/importExport';
 import { sumStockHoldShares } from '../services/positionHolding';
 import { summarizeStockHolding } from '../services/stockPortfolio';
@@ -231,6 +232,22 @@ function addActionButtons(plugin: InvestmentPlugin, el: HTMLElement, props: Stoc
 	iconBtn('plus', '加仓', 'inv-buy', () => openRecord('buy'));
 	iconBtn('minus', '减仓', 'inv-sell', () => openRecord('sell'));
 	iconBtn('gift', '分红', 'inv-div', () => openRecord('dividend'));
+
+	iconBtn('bell', '价格提醒', '', () => {
+		// 配置随 frontmatter 改动，点击时现读，避免使用渲染时的旧阈值
+		const file = plugin.app.vault.getAbstractFileByPath(props.filePath);
+		const info =
+			file instanceof TFile
+				? readStockNoteInfo(plugin.app.metadataCache.getFileCache(file)?.frontmatter)
+				: null;
+		new PriceAlertEditModal(plugin, {
+			code: props.code,
+			name: props.quote?.name ?? props.code,
+			filePath: props.filePath,
+			below: info?.alertBelow ?? null,
+			reason: info?.alertReason ?? '',
+		}).open();
+	});
 
 	iconBtn('download', '导出全部记录', '', () => {
 		const csv = transactionsToCsv(

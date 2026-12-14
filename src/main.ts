@@ -11,6 +11,7 @@ import { ChannelModal } from './ui/channelModal';
 import { renderFundFailureLine, type FundFailureHandlers } from './ui/fundFailureNotice';
 import { FUND_VIEW_TYPE, FundView } from './ui/fundView';
 import { PositionTradeModal } from './ui/positionTradeModal';
+import { PriceAlertEditModal, PriceAlertModal } from './ui/priceAlertModal';
 import { RecentTradesModal } from './ui/recentTradesModal';
 import { RecordAttrSuggest } from './ui/recordAttrSuggest';
 import { registerRecordBlock } from './ui/recordBlock';
@@ -21,6 +22,7 @@ import { openTradeNote } from './ui/tradeList';
 import { fmtMoney, fmtPercent, fmtSignedMoney, profitColor } from './utils/format';
 import { isFundNote, isStockNote, readFundNoteInfo, readStockNoteInfo } from './utils/frontmatter';
 import { appendTxToFile } from './utils/recordMutation';
+import type { PriceAlertItem } from './utils/priceAlertCalc';
 import {
 	FUND_RECORD_BLOCK_TEMPLATE,
 	STOCK_RECORD_BLOCK_TEMPLATE,
@@ -37,6 +39,8 @@ export default class InvestmentPlugin extends Plugin {
 	private storeTimer: number | null = null;
 	/** 最近一次是否处于信号统计窗口（≥13:00），用于跨过 13:00 时首次显示信号徽标 */
 	private lastWindowIn = false;
+	/** 状态栏价格提醒计数（监控数/触发数），用于跳过无变化的 60s 定时重绘 */
+	private lastPriceAlertCounts = '';
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
@@ -75,6 +79,20 @@ export default class InvestmentPlugin extends Plugin {
 			callback: () => {
 				new RecentTradesModal(this).open();
 			},
+		});
+
+		this.addCommand({
+			id: 'show-price-alerts',
+			name: '查看价格提醒',
+			callback: () => {
+				new PriceAlertModal(this).open();
+			},
+		});
+
+		this.addCommand({
+			id: 'set-stock-price-alert',
+			name: '设置当前股票价格提醒',
+			callback: () => this.openActiveStockAlertEditor(),
 		});
 
 		this.addCommand({
@@ -165,6 +183,27 @@ export default class InvestmentPlugin extends Plugin {
 		const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
 		const info = readFundNoteInfo(fm);
 		return isFundNote(info.code, info.hasFundTag) ? info.code : null;
+	}
+
+	/** 当前笔记是股票笔记时，打开该股票的价格提醒设置 */
+	private openActiveStockAlertEditor(): void {
+		const file = this.app.workspace.getActiveFile();
+		if (!(file instanceof TFile)) {
+			new Notice('请先打开一篇股票笔记');
+			return;
+		}
+		const info = readStockNoteInfo(this.app.metadataCache.getFileCache(file)?.frontmatter);
+		if (!isStockNote(info.code, info.hasStockTag) || !info.code) {
+			new Notice('当前笔记不是股票笔记（需要 stock_code 与 stock-investment 标签）');
+			return;
+		}
+		new PriceAlertEditModal(this, {
+			code: info.code,
+			name: file.basename,
+			filePath: file.path,
+			below: info.alertBelow,
+			reason: info.alertReason,
+		}).open();
 	}
 
 	/** 打开基金笔记时，按设置强制默认编辑/阅读模式 */
@@ -322,6 +361,16 @@ export default class InvestmentPlugin extends Plugin {
 	}
 
 	private onStoreSnapshot(s: StoreSnapshot): void {
+		const freshAlerts = s.newlyTriggeredPriceAlerts ?? [];
+		if ((s.change === 'full' || s.change === 'alerts') && freshAlerts.length > 0) {
+			this.notifyPriceAlerts(freshAlerts);
+		}
+		// 价格提醒定时评估：计数没变时状态栏无需重建，避免每 60s 闪烁
+		if (s.change === 'alerts') {
+			if (this.priceAlertCountsKey(s) === this.lastPriceAlertCounts) return;
+			this.renderStatusBar(s);
+			return;
+		}
 		const inWindow = isSignalWindow();
 		const crossedWindow = inWindow && !this.lastWindowIn;
 		this.lastWindowIn = inWindow;
@@ -331,6 +380,28 @@ export default class InvestmentPlugin extends Plugin {
 			return;
 		}
 		this.renderStatusBar(s);
+	}
+
+	/** 状态栏价格提醒计数键：只有监控数或触发数变化时才需要重建状态栏 */
+	private priceAlertCountsKey(s: StoreSnapshot): string {
+		return `${s.priceAlerts.monitoredCount}/${s.priceAlerts.triggeredCount}`;
+	}
+
+	/** 价格跌破提醒：单只带现价 / 提醒价 / 理由，多只合并成一条，避免通知刷屏 */
+	private notifyPriceAlerts(items: PriceAlertItem[]): void {
+		if (items.length === 1) {
+			const item = items[0];
+			if (!item) return;
+			const price = item.price != null ? fmtMoney(item.price) : '—';
+			const reason = item.reason ? `：${item.reason}` : '';
+			new Notice(
+				`${item.name}（${item.code}）现价 ${price}，已跌破提醒价 ${fmtMoney(item.below)}${reason}`,
+				10000,
+			);
+			return;
+		}
+		const names = items.map((item) => item.name).join('、');
+		new Notice(`${items.length} 只股票跌破提醒价：${names}，点击状态栏铃铛查看`, 10000);
 	}
 
 	/** 基金/股票笔记内容或元数据变化时触发数据流刷新（近期操作含股票记录，需感知股票笔记变更） */
@@ -366,6 +437,7 @@ export default class InvestmentPlugin extends Plugin {
 	private renderStatusBar(s: StoreSnapshot): void {
 		const el = this.statusEl;
 		if (!el) return;
+		this.lastPriceAlertCounts = this.priceAlertCountsKey(s);
 		if (this.todayUnsub) {
 			this.todayUnsub();
 			this.todayUnsub = null;
@@ -381,6 +453,8 @@ export default class InvestmentPlugin extends Plugin {
 			} else {
 				el.createSpan({ text: '计算中…', cls: 'inv-sb-extra' });
 			}
+			// 只有自选股、没有基金与持仓时也要显示价格提醒徽标
+			this.renderPriceAlertBadge(el, s);
 			return;
 		}
 
@@ -444,7 +518,32 @@ export default class InvestmentPlugin extends Plugin {
 			setIcon(badge, 'bell');
 			badge.createSpan({ text: String(unhandled.length), cls: 'inv-sb-signal-count' });
 		}
+		this.renderPriceAlertBadge(el, s);
 		if (s.error) el.createSpan({ text: s.error, cls: 'inv-sb-extra' });
+	}
+
+	/**
+	 * 价格提醒徽标：有跌破时显示警示色与触发数，否则显示弱化态与监控数；
+	 * 点击打开监控清单。没有配置任何阈值时不占位。
+	 */
+	private renderPriceAlertBadge(el: HTMLElement, s: StoreSnapshot): void {
+		const { monitoredCount, triggeredCount } = s.priceAlerts;
+		if (monitoredCount === 0) return;
+		const triggered = triggeredCount > 0;
+		const badge = el.createSpan({
+			cls: `inv-sb-signal inv-sb-price-alert${triggered ? ' is-triggered' : ''}`,
+			attr: {
+				title: triggered
+					? `${triggeredCount} 只股票已跌破提醒价（共监控 ${monitoredCount} 只），点击查看`
+					: `监控 ${monitoredCount} 只股票的价格，点击查看`,
+			},
+		});
+		setIcon(badge, 'bell');
+		badge.createSpan({
+			text: String(triggered ? triggeredCount : monitoredCount),
+			cls: 'inv-sb-signal-count',
+		});
+		badge.addEventListener('click', () => new PriceAlertModal(this).open());
 	}
 
 	/** 底层数据委托给数据流中枢（逻辑单源） */

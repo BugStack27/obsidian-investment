@@ -1,6 +1,7 @@
 import { App, PluginSettingTab, Setting, SettingDefinitionItem } from 'obsidian';
 import type InvestmentPlugin from './main';
 import type { TrendChannelConfigValues } from './ui/charts/trendChannel';
+import type { PriceAlertNotifyRecord } from './utils/priceAlertCalc';
 
 /** 净值/收益走势图区间 */
 export type ChartRangeKey = '6m' | '1y' | '3y' | 'all';
@@ -22,6 +23,8 @@ export interface InvestmentSettings {
 	trendChannelConfig: Record<string, TrendChannelConfigValues>;
 	/** 当日买卖信号的处理状态：recordDate 不一致时全部失效，新记录时自动清空 */
 	signalStatusRecord?: SignalStatusRecord;
+	/** 当日已通知过的价格提醒代码：recordDate 不一致时全部失效 */
+	priceAlertNotifyRecord?: PriceAlertNotifyRecord;
 }
 
 export const DEFAULT_SETTINGS: InvestmentSettings = {
@@ -30,6 +33,7 @@ export const DEFAULT_SETTINGS: InvestmentSettings = {
 	chartRange: '1y',
 	trendChannelConfig: {},
 	signalStatusRecord: { recordDate: '' },
+	priceAlertNotifyRecord: { recordDate: '', codes: [] },
 };
 
 /**

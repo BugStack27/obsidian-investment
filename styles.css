@@ -1959,3 +1959,133 @@
 	color: var(--text-muted);
 	background: var(--background-modifier-border);
 }
+
+/* ---------- 股票价格下破提醒 ---------- */
+.inv-sb-price-alert {
+	background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+	color: var(--text-muted);
+}
+
+.inv-sb-price-alert:hover {
+	background: color-mix(in srgb, var(--text-muted) 26%, transparent);
+}
+
+.inv-sb-price-alert.is-triggered {
+	background: color-mix(in srgb, var(--text-warning) 22%, transparent);
+	color: var(--text-warning);
+}
+
+.inv-sb-price-alert.is-triggered:hover {
+	background: color-mix(in srgb, var(--text-warning) 34%, transparent);
+}
+
+.inv-price-alert-modal {
+	width: min(600px, 94vw);
+}
+
+.inv-price-alert-head {
+	display: flex;
+	align-items: baseline;
+	gap: 10px;
+	margin-bottom: 12px;
+}
+
+.inv-price-alert-title {
+	font-size: 1.1em;
+	font-weight: 600;
+}
+
+.inv-price-alert-summary {
+	color: var(--text-muted);
+	font-size: 0.9em;
+}
+
+.inv-price-alert-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	max-height: 60vh;
+	overflow-y: auto;
+}
+
+.inv-price-alert-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	padding: 10px 12px;
+	border-radius: 8px;
+	background: var(--background-secondary);
+	cursor: pointer;
+}
+
+.inv-price-alert-row:hover {
+	background: var(--background-modifier-hover);
+}
+
+.inv-price-alert-row.is-triggered {
+	border-left: 3px solid var(--text-warning);
+}
+
+.inv-price-alert-main {
+	flex: 1;
+	min-width: 0;
+}
+
+.inv-price-alert-name-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.inv-price-alert-name {
+	font-weight: 600;
+}
+
+.inv-price-alert-code {
+	color: var(--text-muted);
+	font-size: 0.85em;
+	font-variant-numeric: tabular-nums;
+}
+
+.inv-price-alert-state {
+	margin-left: auto;
+	padding: 1px 8px;
+	border-radius: 999px;
+	font-size: 0.8em;
+	background: var(--background-modifier-border);
+	color: var(--text-muted);
+}
+
+.inv-price-alert-state.is-triggered {
+	background: color-mix(in srgb, var(--text-warning) 20%, transparent);
+	color: var(--text-warning);
+}
+
+.inv-price-alert-meta {
+	margin-top: 4px;
+	color: var(--text-muted);
+	font-size: 0.85em;
+	font-variant-numeric: tabular-nums;
+}
+
+.inv-price-alert-reason {
+	margin-top: 4px;
+	color: var(--text-normal);
+	font-size: 0.9em;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.inv-price-alert-edit {
+	flex: 0 0 auto;
+}
+
+.inv-price-alert-empty {
+	color: var(--text-muted);
+	line-height: 1.6;
+}
+
+.inv-price-alert-edit-modal {
+	width: min(480px, 92vw);
+}

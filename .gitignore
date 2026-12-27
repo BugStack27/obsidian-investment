@@ -20,3 +20,5 @@ data.json
 *.log
 
 .hotreload
+
+target/*

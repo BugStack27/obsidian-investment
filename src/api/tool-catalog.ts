@@ -60,9 +60,10 @@ export const TOOL_CATALOG: readonly InvestmentToolDescriptor[] = [
 	{
 		name: 'listInvestmentNotes',
 		description:
-			'列出库内全部基金/股票笔记（含代码、名称、路径、是否有记录块/持仓块、价格提醒配置与被首篇遮蔽标记），用于按代码或名称匹配笔记。',
-		api: `${API}.listInvestmentNotes('{{kind}}')`,
-		signature: "listInvestmentNotes(kind?: 'fund' | 'stock'): Promise<InvestmentNoteSummary[]>",
+			'分页列出基金/股票笔记摘要（代码、名称、路径、块存在、提醒配置、重复代码 shadowed），可按类型与关键字（代码/名称/路径）过滤；非法 kind 报 INVALID_KIND。',
+		api: `${API}.listInvestmentNotes('{{kind}}', '{{query}}', {{limit}}, {{offset}})`,
+		signature:
+			"listInvestmentNotes(kind?: 'fund' | 'stock' | '', query?: string, limit?: number, offset?: number): Promise<InvestmentNotesResult>",
 		parameters: [
 			{
 				name: 'kind',
@@ -70,21 +71,95 @@ export const TOOL_CATALOG: readonly InvestmentToolDescriptor[] = [
 				required: false,
 				description: "'fund' 或 'stock'；省略或空字符串返回两类全部笔记。",
 			},
+			{
+				name: 'query',
+				type: 'string',
+				required: false,
+				description: '按代码、名称或路径的不区分大小写子串过滤；省略或空串不过滤。',
+			},
+			{
+				name: 'limit',
+				type: 'number',
+				required: false,
+				description: '每页条数，默认 100，范围 1~500。',
+			},
+			{
+				name: 'offset',
+				type: 'number',
+				required: false,
+				description: '跳过的条数，默认 0。',
+			},
 		],
-		returns: 'InvestmentNoteSummary[]，基金在前、股票在后，组内按中文名称升序；重复代码的后续笔记 shadowed=true。',
+		returns:
+			'InvestmentNotesResult：{ok, total, returned, offset, limit, truncated, notes[], error?}；notes 基金在前、股票在后，组内按中文名称升序；重复代码的后续笔记 shadowed=true。',
 		async: true,
-		cli: cli(asyncCall(`${API}.listInvestmentNotes('{{kind}}')`)),
+		cli: cli(asyncCall(`${API}.listInvestmentNotes('{{kind}}', '{{query}}', {{limit}}, {{offset}})`)),
 	},
 	{
 		name: 'getPortfolio',
 		description:
-			'读取插件数据中枢当前快照：组合总览、基金卡片、股票卡片、待确认记录、加载失败基金、价格提醒、买卖信号与近 90 天操作；只读，不触发写盘或网络刷新。',
-		api: `${API}.getPortfolio()`,
-		signature: 'getPortfolio(): PortfolioReport',
-		parameters: [],
-		returns: 'PortfolioReport；含 overview/cards/stocks/pendingRecords/failedFunds/priceAlerts/signals/recentTrades/tradingDay 的 JSON 副本。',
+			'按分区读取插件数据中枢当前快照，默认只返回 overview + pendingRecords + failedFunds；可用 sections 逗号列表按需追加 cards/stocks/priceAlerts/signals/recentTrades。只读，不触发写盘或网络刷新。',
+		api: `${API}.getPortfolio('{{sections}}')`,
+		signature: 'getPortfolio(sections?: string): PortfolioReport',
+		parameters: [
+			{
+				name: 'sections',
+				type: 'string',
+				required: false,
+				description:
+					"逗号分隔分区列表，默认 'overview,pendingRecords,failedFunds'；可选 overview,cards,stocks,pendingRecords,failedFunds,priceAlerts,signals,recentTrades。",
+			},
+		],
+		returns:
+			'PortfolioReport：{change, tradingDay, sections, ready, updatedAt, 请求的分区字段..., error?}；未请求的分区字段不出现；ready=false 表示数据中枢尚未产出快照。',
 		async: false,
-		cli: cli(`${API}.getPortfolio()`),
+		cli: cli(`${API}.getPortfolio('{{sections}}')`),
+	},
+	{
+		name: 'listTradeRecords',
+		description:
+			'查询单只基金/股票笔记在指定日期范围内的交易记录（闭区间，按日期升序）；支持 limit/offset 分页，只返回目标笔记的记录，避免把全库记录拉进上下文。',
+		api: `${API}.listTradeRecords('{{notePath}}', '{{from}}', '{{to}}', {{limit}}, {{offset}})`,
+		signature:
+			'listTradeRecords(notePath: string, from?: string, to?: string, limit?: number, offset?: number): Promise<TradeQueryResult>',
+		parameters: [
+			{
+				name: 'notePath',
+				type: 'string',
+				required: true,
+				description: '目标基金/股票笔记的库内路径（可省略 .md，也接受 [[双链]]）。',
+			},
+			{
+				name: 'from',
+				type: 'string',
+				required: false,
+				description: '起始日期 YYYY-MM-DD（含当天）；省略或空字符串表示不限起始。',
+			},
+			{
+				name: 'to',
+				type: 'string',
+				required: false,
+				description: '结束日期 YYYY-MM-DD（含当天）；省略或空字符串表示不限结束。',
+			},
+			{
+				name: 'limit',
+				type: 'number',
+				required: false,
+				description: `每页条数，默认 ${200}，范围 1~500。`,
+			},
+			{
+				name: 'offset',
+				type: 'number',
+				required: false,
+				description: '跳过的条数，默认 0；配合 total/truncated 翻页。',
+			},
+		],
+		returns:
+			'TradeQueryResult：{ok, notePath, kind, code, name, from, to, total, returned, offset, limit, truncated, records[], error?}；records 每项含 line/type/date/amount/shares/fee/note（未填写的金额/份额/手续费为 null）。',
+		async: true,
+		cli: cli(
+			asyncCall(`${API}.listTradeRecords('{{notePath}}', '{{from}}', '{{to}}', {{limit}}, {{offset}})`),
+		),
 	},
 	{
 		name: 'planRecordImport',
@@ -107,16 +182,17 @@ export const TOOL_CATALOG: readonly InvestmentToolDescriptor[] = [
 			},
 		],
 		returns:
-			'ImportPlan：toAdd/skipped/blocked/conflicts/warnings/insertionGroups/summary；块缺失或未闭合时 error.code 为 NO_RECORD_BLOCK / BLOCK_NOT_CLOSED。',
+			'ImportPlan：toAdd/skipped/blocked/conflicts/warnings/insertionGroups/summary 与 planHash（传给 applyRecordImport 绑定确认状态）；块缺失或未闭合时 error.code 为 NO_RECORD_BLOCK / BLOCK_NOT_CLOSED。',
 		async: true,
 		cli: cli(asyncCall(`${API}.planRecordImport('{{notePath}}', {{rows}})`)),
 	},
 	{
 		name: 'applyRecordImport',
 		description:
-			'写入记录块：先按与 planRecordImport 相同的规则重新规划，再把 toAdd 追加进第一个同类 record 块；只改块内行，保留围栏属性与块外内容，幂等；存在冲突时拒绝写入。',
-		api: `${API}.applyRecordImport('{{notePath}}', {{rows}})`,
-		signature: 'applyRecordImport(notePath: string, rows: ImportRowInput[]): Promise<ImportApplyResult>',
+			'写入记录块：按与 planRecordImport 相同的规则重新规划后把 toAdd 追加进第一个同类 record 块；可用 expectedPlanHash 绑定确认时的规划，不一致返回 PLAN_CHANGED；冲突默认拒绝，显式 allowConflicts=true 时把同日同金额异类型行按已确认独立交易写入。',
+		api: `${API}.applyRecordImport('{{notePath}}', {{rows}}, '{{expectedPlanHash}}', {{allowConflicts}})`,
+		signature:
+			'applyRecordImport(notePath: string, rows: ImportRowInput[], expectedPlanHash?: string, allowConflicts?: boolean): Promise<ImportApplyResult>',
 		parameters: [
 			{
 				name: 'notePath',
@@ -130,11 +206,27 @@ export const TOOL_CATALOG: readonly InvestmentToolDescriptor[] = [
 				required: true,
 				description: ROWS_HINT,
 			},
+			{
+				name: 'expectedPlanHash',
+				type: 'string',
+				required: false,
+				description: 'planRecordImport 返回的 planHash；传入后若笔记或 rows 在确认后变化，拒绝写入并返回 PLAN_CHANGED。',
+			},
+			{
+				name: 'allowConflicts',
+				type: 'boolean',
+				required: false,
+				description: '默认 false；仅在用户确认同日同金额异类型确为独立交易后传 true。',
+			},
 		],
 		returns:
-			'ImportApplyResult：{ok, written, error?, plan}；重复调用 written=0（幂等）；冲突时 ok=false、error.code=CONFLICTS_UNRESOLVED。',
+			'ImportApplyResult：{ok, written, error?, plan}；重复调用 written=0（幂等）；冲突未确认时 ok=false、error.code=CONFLICTS_UNRESOLVED；指纹不符时 error.code=PLAN_CHANGED。',
 		async: true,
-		cli: cli(asyncCall(`${API}.applyRecordImport('{{notePath}}', {{rows}})`)),
+		cli: cli(
+			asyncCall(
+				`${API}.applyRecordImport('{{notePath}}', {{rows}}, '{{expectedPlanHash}}', {{allowConflicts}})`,
+			),
+		),
 	},
 	{
 		name: 'setStockPriceAlert',
@@ -211,9 +303,10 @@ export const TOOL_CATALOG: readonly InvestmentToolDescriptor[] = [
 	{
 		name: 'writeHoldingRows',
 		description:
-			'整体替换基金笔记的 fund-holding 块（block 不存在时在文末追加）：代码取 6 位、自动去重校验、比例与当前持仓布尔化，按插件格式写入注释+表头+行；任一行非法则整批不写。',
-		api: `${API}.writeHoldingRows('{{notePath}}', {{rows}})`,
-		signature: 'writeHoldingRows(notePath: string, rows: HoldingRowInput[]): Promise<HoldingWriteResult>',
+			'整体替换基金笔记的 fund-holding 块（block 不存在时在文末追加）：代码取 6 位、自动去重校验、比例与当前持仓布尔化，按插件格式写入注释+表头+行；任一行非法则整批不写；rows 为空必须显式 clear=true 才清空。',
+		api: `${API}.writeHoldingRows('{{notePath}}', {{rows}}, {{clear}})`,
+		signature:
+			'writeHoldingRows(notePath: string, rows: HoldingRowInput[], clear?: boolean): Promise<HoldingWriteResult>',
 		parameters: [
 			{
 				name: 'notePath',
@@ -229,11 +322,35 @@ export const TOOL_CATALOG: readonly InvestmentToolDescriptor[] = [
 					'要保留的全部持仓行数组，每项 {code, name?, ratio?, active?}；' +
 					'code 取数字后 6 位；ratio 为占净值比（非负数字或留空）；active 默认 true，false 写入「否」仅存档。',
 			},
+			{
+				name: 'clear',
+				type: 'boolean',
+				required: false,
+				description: '默认 false；仅当 rows 为空且确认清空整个 fund-holding 块时传 true，否则返回 EMPTY_ROWS。',
+			},
 		],
 		returns:
-			'HoldingWriteResult：{ok, filePath, rows, count, error?, rowErrors?}；错误码 NOTE_NOT_FOUND / NOT_FUND_NOTE / BLOCK_NOT_CLOSED / INVALID_ROWS（带 rowErrors）/ WRITE_FAILED。',
+			'HoldingWriteResult：{ok, filePath, rows, count, error?, rowErrors?}；错误码 NOTE_NOT_FOUND / NOT_FUND_NOTE / BLOCK_NOT_CLOSED / EMPTY_ROWS / INVALID_ROWS（带 rowErrors）/ WRITE_FAILED。',
 		async: true,
-		cli: cli(asyncCall(`${API}.writeHoldingRows('{{notePath}}', {{rows}})`)),
+		cli: cli(asyncCall(`${API}.writeHoldingRows('{{notePath}}', {{rows}}, {{clear}})`)),
+	},
+	{
+		name: 'getHoldingRows',
+		description: '读取基金笔记当前 fund-holding 块的全部持仓行（与 writeHoldingRows 的整块替换配合，避免只凭记忆删行或丢行）。',
+		api: `${API}.getHoldingRows('{{notePath}}')`,
+		signature: 'getHoldingRows(notePath: string): Promise<HoldingRowsResult>',
+		parameters: [
+			{
+				name: 'notePath',
+				type: 'string',
+				required: true,
+				description: '基金笔记的库内路径（可省略 .md，也接受 [[双链]]）。',
+			},
+		],
+		returns:
+			'HoldingRowsResult：{ok, notePath, code, name, blockFound, rows[], count, error?}；无块时 ok=true、blockFound=false、rows=[]；块未闭合报 BLOCK_NOT_CLOSED。',
+		async: true,
+		cli: cli(asyncCall(`${API}.getHoldingRows('{{notePath}}')`)),
 	},
 	{
 		name: 'validateVaultNotes',

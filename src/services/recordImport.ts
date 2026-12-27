@@ -114,13 +114,16 @@ export interface ImportError {
 		| 'NOT_INVESTMENT_NOTE'
 		| 'NOTE_NOT_FOUND'
 		| 'INVALID_ROWS'
-		| 'CONFLICTS_UNRESOLVED';
+		| 'CONFLICTS_UNRESOLVED'
+		| 'PLAN_CHANGED';
 	message: string;
 }
 
 export interface ImportPlan {
 	notePath: string;
 	kind: 'fund' | 'stock' | 'unknown';
+	/** 规划指纹：由笔记路径/类型/当前全文/输入 rows 计算；applyRecordImport 用它校验确认后是否发生变化 */
+	planHash: string;
 	blockFound: boolean;
 	error?: ImportError;
 	fenceOpenLine?: number;
@@ -160,6 +163,36 @@ function emptySummary(inputRows = 0): ImportPlan['summary'] {
 		blocked: 0,
 		conflicts: 0,
 	};
+}
+
+/** 53-bit 字符串指纹（cyrb53），用于绑定规划与写入时的笔记状态 */
+function hashString(input: string): string {
+	let h1 = 0xdeadbeef;
+	let h2 = 0x41c6ce57;
+	for (let i = 0; i < input.length; i++) {
+		const ch = input.charCodeAt(i);
+		h1 = Math.imul(h1 ^ ch, 2654435761);
+		h2 = Math.imul(h2 ^ ch, 1597334677);
+	}
+	h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+	h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+	const out = 4294967296 * (2097151 & h2) + (h1 >>> 0);
+	return out.toString(16).padStart(14, '0');
+}
+
+function computePlanHash(
+	notePath: string,
+	kind: ImportPlan['kind'],
+	content: string,
+	rows: unknown,
+): string {
+	let rowsText: string;
+	try {
+		rowsText = JSON.stringify(rows) ?? '';
+	} catch {
+		rowsText = '[unserializable]';
+	}
+	return hashString(`${kind}\n${notePath}\n${content.replace(/\r\n/g, '\n')}\n${rowsText}`);
 }
 
 function scalarText(v: unknown): string {
@@ -212,6 +245,7 @@ export function failedImportPlan(
 	return {
 		notePath,
 		kind,
+		planHash: '',
 		blockFound: false,
 		error,
 		existingRecordCount: 0,
@@ -250,11 +284,13 @@ export function planRecordImportContent(
 	content: string,
 	kind: ImportPlan['kind'],
 	rows: unknown,
-	options: { today?: string } = {},
+	options: { today?: string; allowConflicts?: boolean } = {},
 ): ImportPlan {
+	const planHash = computePlanHash(notePath, kind, content, rows);
 	const base: ImportPlan = {
 		notePath,
 		kind,
+		planHash,
 		blockFound: false,
 		existingRecordCount: 0,
 		toAdd: [],
@@ -400,7 +436,9 @@ export function planRecordImportContent(
 					matchedLineNo: sameType.lineNo,
 					matchedText: sameType.text,
 				});
-			} else {
+				return;
+			}
+			if (options.allowConflicts !== true) {
 				conflicts.push({
 					seq,
 					date,
@@ -410,8 +448,9 @@ export function planRecordImportContent(
 					message: '同日同金额已存在不同类型记录，需人工确认',
 					existingLines: same.map((r) => r.text),
 				});
+				return;
 			}
-			return;
+			// 用户已确认同日同金额异类型为独立交易：跳过冲突拦截，按普通新增继续
 		}
 		const seenSeq = seenInInput.get(key);
 		if (seenSeq != null) {

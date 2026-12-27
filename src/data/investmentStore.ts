@@ -87,6 +87,8 @@ export interface StoreSnapshot {
 	 * 仅 full / alerts 变更携带；其它变更下为 undefined。
 	 */
 	newlyTriggeredPriceAlerts?: PriceAlertItem[];
+	/** 最近一次快照生成时间（ISO 8601）；尚未刷新时为空串 */
+	updatedAt?: string;
 	error?: string;
 }
 
@@ -118,6 +120,7 @@ export class InvestmentDataStore {
 		pendingRecords: EMPTY_PENDING_RECORDS,
 		stocks: [],
 		priceAlerts: EMPTY_PRICE_ALERTS,
+		updatedAt: '',
 	};
 
 	constructor(plugin: InvestmentPlugin) {
@@ -316,8 +319,8 @@ export class InvestmentDataStore {
 	}
 
 	private emit(s: StoreSnapshot): void {
-		this.state = s;
-		for (const fn of this.listeners) fn(s);
+		this.state = { ...s, updatedAt: new Date().toISOString() };
+		for (const fn of this.listeners) fn(this.state);
 	}
 }
 

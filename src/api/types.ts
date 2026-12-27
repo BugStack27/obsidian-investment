@@ -140,16 +140,44 @@ export interface PriceAlertUpdateResult {
 	};
 }
 
+export interface InvestmentNotesResult {
+	ok: boolean;
+	/** 过滤后、分页前的总数 */
+	total: number;
+	returned: number;
+	offset: number;
+	limit: number;
+	truncated: boolean;
+	notes: InvestmentNoteSummary[];
+	error?: { code: 'INVALID_KIND' | 'INVALID_LIMIT'; message: string };
+}
+
+export type PortfolioSection =
+	| 'overview'
+	| 'cards'
+	| 'stocks'
+	| 'pendingRecords'
+	| 'failedFunds'
+	| 'priceAlerts'
+	| 'signals'
+	| 'recentTrades';
+
 export interface PortfolioReport {
 	change: string;
 	tradingDay: boolean;
-	overview: Record<string, unknown>;
-	cards: Record<string, unknown>[];
-	stocks: Record<string, unknown>[];
-	pendingRecords: unknown;
-	failedFunds: Record<string, unknown>[];
-	priceAlerts: unknown;
-	signals: Record<string, unknown>[];
-	recentTrades: Record<string, unknown>[];
+	/** 本次实际返回的分区（按请求顺序去重） */
+	sections: PortfolioSection[];
+	/** 数据中枢是否已产出过快照 */
+	ready: boolean;
+	/** 最近一次快照生成时间（ISO 8601）；未就绪为 null */
+	updatedAt: string | null;
+	overview?: import('../services/portfolioOverview').PortfolioOverview;
+	cards?: import('../services/portfolioOverview').FundCard[];
+	stocks?: import('../services/stockPortfolio').StockCard[];
+	pendingRecords?: import('../services/pendingRecords').PendingRecordSummary;
+	failedFunds?: import('../services/fundAnalysis').FundLoadFailure[];
+	priceAlerts?: import('../utils/priceAlertCalc').PriceAlertSnapshot;
+	signals?: import('../services/signalAlerts').SignalItem[];
+	recentTrades?: import('../services/todayTrades').TodayTrade[];
 	error?: string;
 }

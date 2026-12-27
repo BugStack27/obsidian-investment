@@ -1,13 +1,16 @@
 import { TFile, type App } from 'obsidian';
 import { isRecordFence } from '../utils/blockAttrs';
 import { isFundNote, readFundNoteInfo } from '../utils/frontmatter';
+import { findBlockRange } from '../utils/recordMutation';
 import {
 	HOLDING_ACTIVE_VALUES,
 	HOLDING_BLOCK_LANG,
 	normalizeHoldingCode,
+	parseHoldingSource,
 	writeHoldingRows,
 	type FundHoldingRow,
 } from '../utils/holdingBlock';
+import { firstHeading } from './fundAnalysis';
 
 export interface HoldingRowInput {
 	code?: unknown;
@@ -20,6 +23,7 @@ export type HoldingWriteErrorCode =
 	| 'NOTE_NOT_FOUND'
 	| 'NOT_FUND_NOTE'
 	| 'BLOCK_NOT_CLOSED'
+	| 'EMPTY_ROWS'
 	| 'INVALID_ROWS'
 	| 'WRITE_FAILED';
 
@@ -61,14 +65,103 @@ function parseActive(raw: unknown): { ok: true; value: boolean } | { ok: false }
 	return { ok: false };
 }
 
+export interface HoldingRowsResult {
+	ok: boolean;
+	notePath: string;
+	code: string | null;
+	name: string;
+	/** 是否存在闭合的 fund-holding 块；不存在时 rows 为空数组 */
+	blockFound: boolean;
+	rows: FundHoldingRow[];
+	count: number;
+	error?: {
+		code: 'NOTE_NOT_FOUND' | 'NOT_FUND_NOTE' | 'BLOCK_NOT_CLOSED' | 'READ_FAILED';
+		message: string;
+	};
+}
+
+/** 读取基金笔记当前 fund-holding 块的行；无块返回 blockFound=false，未闭合块报错。 */
+export async function readHoldingRowsForNote(
+	app: App,
+	notePath: string,
+): Promise<HoldingRowsResult> {
+	const fail = (
+		code: 'NOTE_NOT_FOUND' | 'NOT_FUND_NOTE' | 'BLOCK_NOT_CLOSED' | 'READ_FAILED',
+		message: string,
+		codeValue: string | null = null,
+		name = '',
+	): HoldingRowsResult => ({
+		ok: false,
+		notePath,
+		code: codeValue,
+		name,
+		blockFound: false,
+		rows: [],
+		count: 0,
+		error: { code, message },
+	});
+	const file = app.vault.getAbstractFileByPath(notePath);
+	if (!(file instanceof TFile)) return fail('NOTE_NOT_FOUND', `找不到笔记：${notePath}`);
+	const info = readFundNoteInfo(app.metadataCache.getFileCache(file)?.frontmatter);
+	if (!isFundNote(info.code, info.hasFundTag)) {
+		return fail('NOT_FUND_NOTE', '目标笔记不是基金笔记（需要 fund_code + fund-investment 标签）');
+	}
+	let content: string;
+	try {
+		content = await app.vault.cachedRead(file);
+	} catch (e) {
+		return fail('READ_FAILED', e instanceof Error ? e.message : String(e), info.code);
+	}
+	const name = firstHeading(content, info.code ?? '');
+	const lines = content.replace(/\r\n/g, '\n').split('\n');
+	const openLine = lines.findIndex((line) => isRecordFence(line, HOLDING_BLOCK_LANG) != null);
+	if (openLine < 0) {
+		return {
+			ok: true,
+			notePath,
+			code: info.code,
+			name,
+			blockFound: false,
+			rows: [],
+			count: 0,
+		};
+	}
+	let closed = false;
+	for (let i = openLine + 1; i < lines.length; i++) {
+		if (lines[i]!.trim().startsWith('```')) {
+			closed = true;
+			break;
+		}
+	}
+	if (!closed) {
+		return fail('BLOCK_NOT_CLOSED', `${HOLDING_BLOCK_LANG} 代码块缺少结束的 \`\`\``, info.code, name);
+	}
+	const range = findBlockRange(lines, HOLDING_BLOCK_LANG);
+	if (!range) {
+		return fail('BLOCK_NOT_CLOSED', `${HOLDING_BLOCK_LANG} 代码块结构无法定位`, info.code, name);
+	}
+	const rows = parseHoldingSource(lines.slice(range.innerStart, range.innerEnd).join('\n'));
+	return {
+		ok: true,
+		notePath,
+		code: info.code,
+		name,
+		blockFound: true,
+		rows,
+		count: rows.length,
+	};
+}
+
 /**
  * 用给定 rows 整体替换基金笔记的 fund-holding 块（无块则在文末追加）。
- * 所有行先完整校验，任一行非法则整批拒绝、不写盘；写入走 `writeHoldingRows` 单入口。
+ * 所有行先完整校验，任一行非法则整批拒绝、不写盘；空数组必须显式传 clear=true 才允许清空。
+ * 写入走 `writeHoldingRows` 单入口。
  */
 export async function writeHoldingRowsInVault(
 	app: App,
 	notePath: string,
 	rows: unknown,
+	options: { clear?: boolean } = {},
 ): Promise<HoldingWriteResult> {
 	const empty = (code: HoldingWriteErrorCode, message: string, filePath = notePath): HoldingWriteResult => ({
 		ok: false,
@@ -147,6 +240,18 @@ export async function writeHoldingRowsInVault(
 		};
 	}
 
+	if (out.length === 0 && options.clear !== true) {
+		return {
+			ok: false,
+			filePath: file.path,
+			rows: [],
+			count: 0,
+			error: {
+				code: 'EMPTY_ROWS',
+				message: 'rows 为空：如需清空 fund-holding 块请显式传 clear=true',
+			},
+		};
+	}
 	try {
 		await writeHoldingRows(app, file.path, out);
 	} catch (e) {

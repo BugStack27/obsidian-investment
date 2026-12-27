@@ -17,6 +17,7 @@ import {
 	failedImportPlan,
 	planRecordImportContent,
 	type ImportApplyResult,
+	type ImportError,
 	type ImportPlan,
 	type ImportRowInput,
 } from '../services/recordImport';
@@ -24,20 +25,29 @@ import { buildContract } from './contract';
 import { getToolCatalog, PLUGIN_ID } from './tool-catalog';
 import type {
 	InvestmentContract,
+	InvestmentNotesResult,
 	InvestmentNoteSummary,
 	InvestmentToolDescriptor,
 	NoteReport,
 	PortfolioReport,
+	PortfolioSection,
 	PriceAlertUpdateResult,
 } from './types';
 import { validateNoteContent, validateVaultNotes as runValidateVaultNotes, type VaultValidationReport } from './validation';
 import type { InvestmentSettings } from '../settings';
 import { createInvestmentNoteInVault, type NoteCreateResult } from '../services/noteCreation';
 import {
+	readHoldingRowsForNote,
 	writeHoldingRowsInVault,
 	type HoldingRowInput,
+	type HoldingRowsResult,
 	type HoldingWriteResult,
 } from '../services/holdingWrite';
+import {
+	DEFAULT_TRADE_QUERY_LIMIT,
+	queryTradeRecords,
+	type TradeQueryResult,
+} from '../services/tradeQuery';
 
 /** Minimal host shape so the API stays testable without a full Obsidian Plugin instance. */
 export interface InvestmentApiHost {
@@ -56,10 +66,20 @@ export interface InvestmentPublicApi {
 	tools(): InvestmentToolDescriptor[];
 	describeContract(): InvestmentContract;
 	validateNote(path?: string): Promise<NoteReport>;
-	listInvestmentNotes(kind?: 'fund' | 'stock' | ''): Promise<InvestmentNoteSummary[]>;
-	getPortfolio(): PortfolioReport;
+	listInvestmentNotes(
+		kind?: 'fund' | 'stock' | '',
+		query?: string,
+		limit?: number,
+		offset?: number,
+	): Promise<InvestmentNotesResult>;
+	getPortfolio(sections?: string | string[]): PortfolioReport;
 	planRecordImport(notePath: string, rows: ImportRowInput[]): Promise<ImportPlan>;
-	applyRecordImport(notePath: string, rows: ImportRowInput[]): Promise<ImportApplyResult>;
+	applyRecordImport(
+		notePath: string,
+		rows: ImportRowInput[],
+		expectedPlanHash?: string,
+		allowConflicts?: boolean,
+	): Promise<ImportApplyResult>;
 	setStockPriceAlert(
 		notePath: string,
 		below: number | string | null,
@@ -71,8 +91,16 @@ export interface InvestmentPublicApi {
 		name?: string,
 		folderPath?: string,
 	): Promise<NoteCreateResult>;
-	writeHoldingRows(notePath: string, rows: HoldingRowInput[]): Promise<HoldingWriteResult>;
+	writeHoldingRows(notePath: string, rows: HoldingRowInput[], clear?: boolean): Promise<HoldingWriteResult>;
+	getHoldingRows(notePath: string): Promise<HoldingRowsResult>;
 	validateVaultNotes(): Promise<VaultValidationReport>;
+	listTradeRecords(
+		notePath: string,
+		from?: string,
+		to?: string,
+		limit?: number,
+		offset?: number,
+	): Promise<TradeQueryResult>;
 }
 
 function isFile(app: App, path: string): TFile | null {
@@ -136,6 +164,43 @@ function notFoundReport(path: string, message: string): NoteReport {
 	};
 }
 
+const ALL_PORTFOLIO_SECTIONS: PortfolioSection[] = [
+	'overview',
+	'cards',
+	'stocks',
+	'pendingRecords',
+	'failedFunds',
+	'priceAlerts',
+	'signals',
+	'recentTrades',
+];
+
+/** getPortfolio 默认只返回轻量分区；明细与近期操作需按需指定 */
+export const DEFAULT_PORTFOLIO_SECTIONS: PortfolioSection[] = [
+	'overview',
+	'pendingRecords',
+	'failedFunds',
+];
+
+function parsePortfolioSections(raw: unknown): { ok: true; sections: PortfolioSection[] } | { ok: false; invalid: string[] } {
+	if (raw == null || raw === '') return { ok: true, sections: [...DEFAULT_PORTFOLIO_SECTIONS] };
+	const parts = (Array.isArray(raw) ? raw : [raw])
+		.flatMap((item) => (typeof item === 'string' ? item.split(',') : []))
+		.map((item) => item.trim())
+		.filter((item) => item.length > 0);
+	if (parts.length === 0) return { ok: true, sections: [...DEFAULT_PORTFOLIO_SECTIONS] };
+	const sections: PortfolioSection[] = [];
+	const invalid: string[] = [];
+	for (const part of parts) {
+		if ((ALL_PORTFOLIO_SECTIONS as string[]).includes(part)) {
+			if (!sections.includes(part as PortfolioSection)) sections.push(part as PortfolioSection);
+		} else if (!invalid.includes(part)) {
+			invalid.push(part);
+		}
+	}
+	return invalid.length > 0 ? { ok: false, invalid } : { ok: true, sections };
+}
+
 function cloneJson<T>(value: T): T {
 	return JSON.parse(JSON.stringify(value)) as T;
 }
@@ -178,9 +243,34 @@ export function createPublicApi(host: InvestmentApiHost): InvestmentPublicApi {
 			const content = await app.vault.cachedRead(file);
 			return validateNoteContent(file.path, content, frontmatterOf(app, file));
 		},
-		listInvestmentNotes: async (kind) => {
+		listInvestmentNotes: async (kind, query, limit, offset) => {
+			const fail = (
+				code: 'INVALID_KIND' | 'INVALID_LIMIT',
+				message: string,
+				limitValue = 100,
+				offsetValue = 0,
+			): InvestmentNotesResult => ({
+				ok: false,
+				total: 0,
+				returned: 0,
+				offset: offsetValue,
+				limit: limitValue,
+				truncated: false,
+				notes: [],
+				error: { code, message },
+			});
 			const filterKind = kind != null && kind !== '' ? kind : null;
-			if (filterKind != null && filterKind !== 'fund' && filterKind !== 'stock') return [];
+			if (filterKind != null && filterKind !== 'fund' && filterKind !== 'stock') {
+				return fail('INVALID_KIND', "kind 只能是 'fund'、'stock' 或留空");
+			}
+			const limitValue = limit == null ? 100 : limit;
+			if (typeof limitValue !== 'number' || !Number.isInteger(limitValue) || limitValue < 1 || limitValue > 500) {
+				return fail('INVALID_LIMIT', 'limit 必须是 1~500 的整数', typeof limitValue === 'number' ? limitValue : 100, 0);
+			}
+			const offsetValue = offset == null ? 0 : offset;
+			if (typeof offsetValue !== 'number' || !Number.isInteger(offsetValue) || offsetValue < 0) {
+				return fail('INVALID_LIMIT', 'offset 必须是大于等于 0 的整数', limitValue, 0);
+			}
 			const funds: InvestmentNoteSummary[] = [];
 			const stocks: InvestmentNoteSummary[] = [];
 			const seenFund = new Set<string>();
@@ -196,10 +286,10 @@ export function createPublicApi(host: InvestmentApiHost): InvestmentPublicApi {
 				if (filterKind != null && filterKind !== entryKind) continue;
 				const code = entryKind === 'fund' ? fund.code! : stock.code!;
 				const content = await app.vault.cachedRead(file);
+				const lines = content.replace(/\r\n/g, '\n').split('\n');
 				const lang = entryKind === 'fund' ? RECORD_BLOCK_LANG : STOCK_RECORD_BLOCK_LANG;
-				const hasRecordBlock = findBlockRange(content.replace(/\r\n/g, '\n').split('\n'), lang) != null;
-				const hasHoldingBlock =
-					findBlockRange(content.replace(/\r\n/g, '\n').split('\n'), HOLDING_BLOCK_LANG) != null;
+				const hasRecordBlock = findBlockRange(lines, lang) != null;
+				const hasHoldingBlock = findBlockRange(lines, HOLDING_BLOCK_LANG) != null;
 				let shadowed: boolean;
 				if (entryKind === 'fund') {
 					shadowed = seenFund.has(code);
@@ -224,41 +314,70 @@ export function createPublicApi(host: InvestmentApiHost): InvestmentPublicApi {
 			}
 			funds.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
 			stocks.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
-			return [...funds, ...stocks];
+			const q = typeof query === 'string' ? query.trim().toLowerCase() : '';
+			const filtered = [...funds, ...stocks].filter(
+				(entry) =>
+					q === '' ||
+					entry.code.toLowerCase().includes(q) ||
+					entry.name.toLowerCase().includes(q) ||
+					entry.filePath.toLowerCase().includes(q),
+			);
+			const page = filtered.slice(offsetValue, offsetValue + limitValue);
+			return {
+				ok: true,
+				total: filtered.length,
+				returned: page.length,
+				offset: offsetValue,
+				limit: limitValue,
+				truncated: offsetValue + page.length < filtered.length,
+				notes: page,
+			};
 		},
-		getPortfolio: () => {
+		getPortfolio: (rawSections) => {
+			const parsed = parsePortfolioSections(rawSections);
+			if (!parsed.ok) {
+				return {
+					change: 'invalid',
+					tradingDay: false,
+					sections: [],
+					ready: false,
+					updatedAt: null,
+					error: `未知分区：${parsed.invalid.join('、')}；可用：${ALL_PORTFOLIO_SECTIONS.join(',')}`,
+				};
+			}
+			const sections = parsed.sections;
 			const snapshot = host.store?.snapshot;
 			if (!snapshot) {
 				return {
 					change: 'unavailable',
 					tradingDay: false,
-					overview: {},
-					cards: [],
-					stocks: [],
-					pendingRecords: { total: 0, funds: [] },
-					failedFunds: [],
-					priceAlerts: { items: [], monitoredCount: 0, triggeredCount: 0, quoteFailedCount: 0 },
-					signals: [],
-					recentTrades: [],
+					sections,
+					ready: false,
+					updatedAt: null,
 					error: '数据中枢尚未就绪',
 				};
 			}
-			return cloneJson({
+			const data: Partial<PortfolioReport> = {};
+			if (sections.includes('overview')) data.overview = cloneJson(snapshot.overview);
+			if (sections.includes('cards')) data.cards = cloneJson(snapshot.cards);
+			if (sections.includes('stocks')) data.stocks = cloneJson(snapshot.stocks);
+			if (sections.includes('pendingRecords')) data.pendingRecords = cloneJson(snapshot.pendingRecords);
+			if (sections.includes('failedFunds')) data.failedFunds = cloneJson(snapshot.failedFunds);
+			if (sections.includes('priceAlerts')) data.priceAlerts = cloneJson(snapshot.priceAlerts);
+			if (sections.includes('signals')) data.signals = cloneJson(snapshot.signals);
+			if (sections.includes('recentTrades')) data.recentTrades = cloneJson(snapshot.recentTrades);
+			return {
 				change: snapshot.change,
 				tradingDay: snapshot.tradingDay,
-				overview: snapshot.overview,
-				cards: snapshot.cards,
-				stocks: snapshot.stocks,
-				pendingRecords: snapshot.pendingRecords,
-				failedFunds: snapshot.failedFunds,
-				priceAlerts: snapshot.priceAlerts,
-				signals: snapshot.signals,
-				recentTrades: snapshot.recentTrades,
+				sections,
+				ready: Boolean(snapshot.updatedAt),
+				updatedAt: snapshot.updatedAt || null,
+				...data,
 				...(snapshot.error ? { error: snapshot.error } : {}),
-			}) as unknown as PortfolioReport;
+			};
 		},
 		planRecordImport: (notePath, rows) => planForFile(notePath, rows),
-		applyRecordImport: async (notePath, rows) => {
+		applyRecordImport: async (notePath, rows, expectedPlanHash, allowConflicts) => {
 			const file = resolveExplicitVaultFile(app, notePath);
 			if (!file) {
 				const plan = failedImportPlan(notePath, 'unknown', {
@@ -276,13 +395,30 @@ export function createPublicApi(host: InvestmentApiHost): InvestmentPublicApi {
 				return { ok: false, written: 0, error: plan.error, plan };
 			}
 			let captured: ImportPlan | null = null;
+			let overrideError: ImportError | undefined;
 			await app.vault.process(file, (content) => {
-				const fresh = planRecordImportContent(file.path, content, kind, rows);
+				const fresh = planRecordImportContent(file.path, content, kind, rows, {
+					allowConflicts: allowConflicts === true,
+				});
 				captured = fresh;
+				if (
+					typeof expectedPlanHash === 'string' &&
+					expectedPlanHash !== '' &&
+					fresh.planHash !== expectedPlanHash
+				) {
+					overrideError = {
+						code: 'PLAN_CHANGED',
+						message: '笔记或输入在规划后已变化，请重新调用 planRecordImport 确认',
+					};
+					return content;
+				}
 				if (fresh.error || fresh.conflicts.length > 0 || fresh.toAdd.length === 0) return content;
 				return applyImportPlanToContent(content, fresh);
 			});
 			const plan = captured ?? planRecordImportContent(file.path, await app.vault.cachedRead(file), kind, rows);
+			if (overrideError) {
+				return { ok: false, written: 0, error: overrideError, plan };
+			}
 			if (plan.error) {
 				return { ok: false, written: 0, error: plan.error, plan };
 			}
@@ -371,7 +507,7 @@ export function createPublicApi(host: InvestmentApiHost): InvestmentPublicApi {
 				defaultFolder:
 					kind === 'fund' ? host.settings?.fundFolder : host.settings?.stockFolder,
 			}),
-		writeHoldingRows: async (notePath, rows) => {
+		writeHoldingRows: async (notePath, rows, clear) => {
 			const file = resolveExplicitVaultFile(app, notePath);
 			if (!file) {
 				return {
@@ -382,8 +518,63 @@ export function createPublicApi(host: InvestmentApiHost): InvestmentPublicApi {
 					error: { code: 'NOTE_NOT_FOUND', message: `找不到笔记：${notePath}` },
 				};
 			}
-			return writeHoldingRowsInVault(app, file.path, rows);
+			return writeHoldingRowsInVault(app, file.path, rows, { clear: clear === true });
+		},
+		getHoldingRows: async (notePath) => {
+			const file = resolveExplicitVaultFile(app, notePath);
+			if (!file) {
+				return {
+					ok: false,
+					notePath,
+					code: null,
+					name: '',
+					blockFound: false,
+					rows: [],
+					count: 0,
+					error: { code: 'NOTE_NOT_FOUND', message: `找不到笔记：${notePath}` },
+				};
+			}
+			return readHoldingRowsForNote(app, file.path);
 		},
 		validateVaultNotes: () => runValidateVaultNotes(app),
+		listTradeRecords: async (notePath, from, to, limit, offset) => {
+			const failed = (code: 'NOTE_NOT_FOUND' | 'NOT_INVESTMENT_NOTE', message: string, path: string): TradeQueryResult => ({
+				ok: false,
+				notePath: path,
+				kind: 'unknown',
+				code: '',
+				name: '',
+				from: typeof from === 'string' && from.trim() !== '' ? from.trim() : null,
+				to: typeof to === 'string' && to.trim() !== '' ? to.trim() : null,
+				total: 0,
+				returned: 0,
+				offset: offset ?? 0,
+				limit: limit ?? DEFAULT_TRADE_QUERY_LIMIT,
+				truncated: false,
+				records: [],
+				error: { code, message },
+			});
+			const file = resolveExplicitVaultFile(app, notePath);
+			if (!file) return failed('NOTE_NOT_FOUND', `找不到笔记：${notePath}`, notePath);
+			const kind = kindOf(app, file);
+			if (kind === 'unknown') {
+				return failed(
+					'NOT_INVESTMENT_NOTE',
+					'笔记缺少基金/股票标识（fund_code + fund-investment 或 stock_code + stock-investment）',
+					file.path,
+				);
+			}
+			const content = await app.vault.cachedRead(file);
+			const code =
+				kind === 'fund'
+					? readFundNoteInfo(frontmatterOf(app, file)).code ?? ''
+					: readStockNoteInfo(frontmatterOf(app, file)).code ?? '';
+			return queryTradeRecords(file.path, kind, code, firstHeading(content, code), content, {
+				from,
+				to,
+				limit,
+				offset,
+			});
+		},
 	};
 }

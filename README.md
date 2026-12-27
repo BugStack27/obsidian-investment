@@ -90,20 +90,22 @@ obsidian eval "code=typeof app.plugins.plugins['bs-investment-tracker']?.api?.to
 obsidian eval "code=app.plugins.plugins['bs-investment-tracker'].api.tools()"
 ```
 
-`tools()` returns 11 descriptors with the fixed 8-field shape (`name`, `description`, `api`, `signature`, `parameters`, `returns`, `async`, `cli`). Tools with parameters use `{{name}}` placeholders in `api` and `cli`; substitute them according to `parameters` before running. In PowerShell keep outer double quotes and JS single quotes inside `code=`.
+`tools()` returns 13 descriptors with the fixed 8-field shape (`name`, `description`, `api`, `signature`, `parameters`, `returns`, `async`, `cli`). Tools with parameters use `{{name}}` placeholders in `api` and `cli`; substitute them according to `parameters` before running. In PowerShell keep outer double quotes and JS single quotes inside `code=`.
 
 | Tool | Purpose |
 |------|---------|
 | `tools` | Self-discovery catalog (including itself) |
 | `describeContract` | Note contract derived from plugin constants: note identification, fence languages/attributes, record columns/types/aliases, date/CSV rules, `fund-holding` columns, price-alert threshold rules and profit semantics |
 | `validateNote(path?)` | Single validation entry for a note's identification and every `fund-record` / `stock-record` / `fund-holding` block; empty `path` uses the active file |
-| `listInvestmentNotes(kind?)` | List fund/stock notes with code, name, path, block presence, alert config and `shadowed` flag for duplicate codes |
-| `getPortfolio()` | Read-only snapshot of the data store: overview, cards, stocks, pending records, failed funds, price alerts, signals and recent trades |
-| `planRecordImport(notePath, rows)` | Read-only planner: status gating, normalization, duplicate/conflict detection and insertion groups; never writes |
-| `applyRecordImport(notePath, rows)` | Append `toAdd` rows to the **first** matching record block; preserves fence attributes and everything outside the block, idempotent, refuses conflicts |
+| `listInvestmentNotes(kind?, query?, limit?, offset?)` | Paged note summaries with `code/name/path/query` filtering; returns `{ok,total,returned,truncated,notes,error?}`; invalid `kind`/`limit` return error codes |
+| `getPortfolio(sections?)` | Read-only snapshot with section projection; default `overview,pendingRecords,failedFunds`, optionally add `cards,stocks,priceAlerts,signals,recentTrades`; includes `ready` and `updatedAt` |
+| `listTradeRecords(notePath, from?, to?, limit?, offset?)` | Trade records of one fund/stock note within an inclusive date range, sorted by date; paged (`limit` default 200, max 500) to keep context small |
+| `planRecordImport(notePath, rows)` | Read-only planner: status gating, normalization, duplicate/conflict detection and insertion groups; includes `planHash`, never writes |
+| `applyRecordImport(notePath, rows, expectedPlanHash?, allowConflicts?)` | Append `toAdd` rows to the **first** matching record block; verifies `planHash` (`PLAN_CHANGED` on mismatch); conflicts need explicit `allowConflicts=true`; preserves fence attributes and everything outside the block, idempotent |
 | `setStockPriceAlert(notePath, below, reason?)` | Set or clear the price-drop alert: writes `stock_alert_below` / `stock_alert_reason` in the stock note frontmatter; pass `null` as `below` to clear |
 | `createInvestmentNote(kind, code, name?, folderPath?)` | Create a fund/stock note from the plugin template; rejects duplicate codes; folder = `folderPath` → default folder setting → `FOLDER_REQUIRED`; folder must exist |
-| `writeHoldingRows(notePath, rows)` | Replace the whole `fund-holding` block (appends if missing); validates every row, 6-digit codes, ratio and active flag before writing |
+| `writeHoldingRows(notePath, rows, clear?)` | Replace the whole `fund-holding` block (appends if missing); validates every row, 6-digit codes, ratio and active flag before writing; empty `rows` require explicit `clear=true` |
+| `getHoldingRows(notePath)` | Read current `fund-holding` rows (matching `writeHoldingRows` whole-replacement semantics) |
 | `validateVaultNotes()` | Validate every fund/stock note in the vault: totals, per-note reports for notes with issues, duplicate-code list |
 
 Write boundary: four methods write anything — `applyRecordImport` (inner lines of the first `fund-record` / `stock-record` block), `setStockPriceAlert` (two alert fields in a stock note's frontmatter), `createInvestmentNote` (a new note file only) and `writeHoldingRows` (the `fund-holding` block inner). None touches other blocks, settings or other files. `eval` itself has no sandbox and runs with plugin privileges, so only call trusted expressions.
@@ -280,20 +282,22 @@ obsidian eval "code=typeof app.plugins.plugins['bs-investment-tracker']?.api?.to
 obsidian eval "code=app.plugins.plugins['bs-investment-tracker'].api.tools()"
 ```
 
-`tools()` 返回 11 条 8 字段描述符（`name`、`description`、`api`、`signature`、`parameters`、`returns`、`async`、`cli`）；带参工具的 `api` / `cli` 用 `{{参数名}}` 占位，按 `parameters` 替换后调用。PowerShell 外层用双引号、`code=` 内 JS 用单引号。
+`tools()` 返回 13 条 8 字段描述符（`name`、`description`、`api`、`signature`、`parameters`、`returns`、`async`、`cli`）；带参工具的 `api` / `cli` 用 `{{参数名}}` 占位，按 `parameters` 替换后调用。PowerShell 外层用双引号、`code=` 内 JS 用单引号。
 
 | 工具 | 用途 |
 |------|------|
 | `tools` | 自发现清单（含自身） |
 | `describeContract` | 由插件真实常量派生的笔记契约：笔记识别、受管块与围栏属性、record 列/类型/别名、日期与 CSV 规则、`fund-holding` 列、价格提醒阈值规则与收益口径 |
 | `validateNote(path?)` | 唯一校验入口：校验笔记识别与全部 `fund-record` / `stock-record` / `fund-holding` 块；`path` 留空取当前激活笔记 |
-| `listInvestmentNotes(kind?)` | 列出基金/股票笔记的代码、名称、路径、块是否存在、提醒配置与重复代码的 `shadowed` 标记 |
-| `getPortfolio()` | 只读读取数据中枢快照：总览、基金/股票卡片、待确认记录、加载失败基金、价格提醒、信号与近期操作 |
-| `planRecordImport(notePath, rows)` | 只读导入规划：状态拦截、归一化、去重/冲突与插入锚点分组，不写笔记 |
-| `applyRecordImport(notePath, rows)` | 把 `toAdd` 追加进**第一个**匹配的 record 代码块；保留围栏属性与块外全文，幂等，存在冲突时拒绝写入 |
+| `listInvestmentNotes(kind?, query?, limit?, offset?)` | 分页列出基金/股票笔记摘要，支持代码/名称/路径过滤；返回 `{ok,total,returned,truncated,notes,error?}`；非法 `kind`/`limit` 报错误码 |
+| `getPortfolio(sections?)` | 按分区读取快照，默认只返回 `overview,pendingRecords,failedFunds`，可追加 `cards,stocks,priceAlerts,signals,recentTrades`；含 `ready` 与 `updatedAt` |
+| `listTradeRecords(notePath, from?, to?, limit?, offset?)` | 查询单只基金/股票笔记指定日期范围（闭区间）内的交易记录，按日期升序；支持 `limit`（默认 200，上限 500）与 `offset` 分页，避免浪费上下文 |
+| `planRecordImport(notePath, rows)` | 只读导入规划：状态拦截、归一化、去重/冲突与插入锚点分组，并返回 `planHash`，不写笔记 |
+| `applyRecordImport(notePath, rows, expectedPlanHash?, allowConflicts?)` | 把 `toAdd` 追加进**第一个**匹配的 record 代码块；校验 `planHash`（变化返回 `PLAN_CHANGED`）；冲突需显式 `allowConflicts=true`；保留围栏属性与块外全文，幂等 |
 | `setStockPriceAlert(notePath, below, reason?)` | 设置或清除价格下破提醒：写股票笔记 frontmatter 的 `stock_alert_below` / `stock_alert_reason`；`below` 传 `null` 清除 |
 | `createInvestmentNote(kind, code, name?, folderPath?)` | 按插件模板新建基金/股票笔记；拒绝同代码重复笔记；目录 = `folderPath` → 设置默认目录 → `FOLDER_REQUIRED`；目录必须已存在 |
-| `writeHoldingRows(notePath, rows)` | 整体替换 `fund-holding` 块（无块则文末追加）；代码取 6 位、比例与当前持仓校验通过才写入，任一行非法整批不写 |
+| `writeHoldingRows(notePath, rows, clear?)` | 整体替换 `fund-holding` 块（无块则文末追加）；代码取 6 位、比例与当前持仓校验通过才写入，任一行非法整批不写；空数组需显式 `clear=true` 才清空 |
+| `getHoldingRows(notePath)` | 读取当前 `fund-holding` 块的行（配合整块替换使用） |
 | `validateVaultNotes()` | 全库校验基金/股票笔记：汇总总数、有问题的笔记报告与重复代码列表 |
 
 写入边界：四个方法会写内容——`applyRecordImport`（第一个 `fund-record` / `stock-record` 块内部的行）、`setStockPriceAlert`（股票笔记 frontmatter 两个提醒字段）、`createInvestmentNote`（仅新建一篇笔记）与 `writeHoldingRows`（`fund-holding` 块内部）；都不碰其他块、设置或其他文件。`eval` 本身无沙箱、权限等同插件，只调用可信表达式。

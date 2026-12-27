@@ -523,8 +523,8 @@ export { RECORD_BLOCK_LANG, STOCK_RECORD_BLOCK_LANG } from './src/types.ts';
 	});
 
 	await check('反事实：旧 plan_trades.py 拒绝 2026-7-8 且吞掉备注逗号，新 planner 通过', () => {
-		const oldScript = path.resolve(root, '../../obsidian-note/.agent/skills/fund-trade-import/scripts/plan_trades.py');
-		assert.ok(fs.existsSync(oldScript), `找不到旧 plan_trades.py: ${oldScript}`);
+		const oldScript = path.join(logDir, 'legacy-plan_trades.py');
+		assert.ok(fs.existsSync(oldScript), `找不到旧 plan_trades.py 夹具: ${oldScript}`);
 		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'inv-cli-verify-'));
 		const noteFile = path.join(tmp, 'note.md');
 		const rowsFile = path.join(tmp, 'rows.json');

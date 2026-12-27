@@ -37,4 +37,4 @@ status: accepted
 - 基金/股票默认目录设置默认空：未配置且未传 `folderPath` 时 `createInvestmentNote` 报 `FOLDER_REQUIRED`；设置页在 1.13+ 用文件夹控件，旧版回退文本框。
 - `obsidian-note` 仍装着旧 id `investment-tracker` 且 skill 中多处引用旧 id；迁移并重装 `bs-investment-tracker` 前，新 API 在 note 库不可用。
 - 混合换行的笔记写回时按笔记是否含 CRLF 统一为 CRLF 或 LF；纯 CRLF 与纯 LF 逐字保留，混合换行会归一。
-- 验证脚本的反事实对照依赖同级仓库 `../obsidian-note` 的旧脚本，换目录会显式报缺失而非静默通过。
+- 反事实对照使用 `target/review/cli-public-api/legacy-plan_trades.py` 固定夹具（源自已删除的旧 skill 脚本），不再依赖 obsidian-note 仓库路径。

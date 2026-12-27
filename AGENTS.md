@@ -86,14 +86,14 @@ npm run build
     ```
     创建（Windows PowerShell）：
     New-Item -ItemType Junction `
-      -Path 'D:\job\obsidian\test-vault\test-plugin\.obsidian\plugins\investment-tracker' `
+      -Path 'D:\job\obsidian\test-vault\test-plugin\.obsidian\plugins\bs-investment-tracker' `
       -Target 'D:\job\obsidian\obsidian-investment'
     ```
-    联接后的目录名必须等于 `manifest.json` 的 `id`（当前 `investment-tracker`）。
+    联接后的目录名必须等于 `manifest.json` 的 `id`（当前 `bs-investment-tracker`）。
 - **每次修改完都要更新测试仓库**，否则测试 vault 里跑的还是旧代码：
     1. 跑 `npm run build` —— 产物 `main.js` / `styles.css` 直接落在项目根，联接随之生效，无需手动拷贝；
     2. 改了 `manifest.json` 的 `id` 时：联接目录名同步改名，并把 `.obsidian/community-plugins.json` 里的 id 一起换掉；
-    3. 收尾确认可读：`ls <vault>/.obsidian/plugins/investment-tracker/main.js`，并在交付说明里写明已更新。
+    3. 收尾确认可读：`ls <vault>/.obsidian/plugins/bs-investment-tracker/main.js`，并在交付说明里写明已更新。
 - 测试笔记、测试数据只留在 vault 内；不要在测试仓库里改源码，也不要把它当项目目录提交。
 
 ### 手工安装（无测试仓库时）

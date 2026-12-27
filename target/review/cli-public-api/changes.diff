@@ -1,0 +1,3899 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index b1546df..245c2b6 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -86,14 +86,14 @@ npm run build
+     ```
+     创建（Windows PowerShell）：
+     New-Item -ItemType Junction `
+-      -Path 'D:\job\obsidian\test-vault\test-plugin\.obsidian\plugins\investment-tracker' `
++      -Path 'D:\job\obsidian\test-vault\test-plugin\.obsidian\plugins\bs-investment-tracker' `
+       -Target 'D:\job\obsidian\obsidian-investment'
+     ```
+-    联接后的目录名必须等于 `manifest.json` 的 `id`（当前 `investment-tracker`）。
++    联接后的目录名必须等于 `manifest.json` 的 `id`（当前 `bs-investment-tracker`）。
+ - **每次修改完都要更新测试仓库**，否则测试 vault 里跑的还是旧代码：
+     1. 跑 `npm run build` —— 产物 `main.js` / `styles.css` 直接落在项目根，联接随之生效，无需手动拷贝；
+     2. 改了 `manifest.json` 的 `id` 时：联接目录名同步改名，并把 `.obsidian/community-plugins.json` 里的 id 一起换掉；
+-    3. 收尾确认可读：`ls <vault>/.obsidian/plugins/investment-tracker/main.js`，并在交付说明里写明已更新。
++    3. 收尾确认可读：`ls <vault>/.obsidian/plugins/bs-investment-tracker/main.js`，并在交付说明里写明已更新。
+ - 测试笔记、测试数据只留在 vault 内；不要在测试仓库里改源码，也不要把它当项目目录提交。
+ 
+ ### 手工安装（无测试仓库时）
+diff --git a/README.md b/README.md
+index c568f5a..ccf89af 100644
+--- a/README.md
++++ b/README.md
+@@ -1,4 +1,4 @@
+-# Investment Tracker
++# BS Investment Tracker
+ 
+ An Obsidian plugin that records fund and A-share trades directly inside your notes as `fund-record` / `stock-record` code blocks, renders each block as an editable table, computes holdings and profit, and shows net-value / K-line charts plus buy-sell signal hints in a sidebar view. Quotes and NAV history come from [stock-sdk](https://stock-sdk.linkdiary.cn) (public East Money / Sina endpoints).
+ 
+@@ -21,11 +21,11 @@ Install through [BRAT](https://github.com/TfTHacker/obsidian42-brat):
+ 1. In **Settings → Community plugins**, turn off restricted mode, then install and enable **BRAT**.
+ 2. Open the **BRAT** settings and choose **Add beta plugin**.
+ 3. Enter the repository: `BugStack27/obsidian-investment`
+-4. Confirm, wait for BRAT to fetch the latest release, then enable **Investment Tracker** in **Settings → Community plugins**.
++4. Confirm, wait for BRAT to fetch the latest release, then enable **BS Investment Tracker** in **Settings → Community plugins**.
+ 
+-Manual install: download `main.js`, `manifest.json` and `styles.css` from [Releases](https://github.com/BugStack27/obsidian-investment/releases), put them in `<vault>/.obsidian/plugins/investment-tracker/`, restart Obsidian and enable the plugin.
++Manual install: download `main.js`, `manifest.json` and `styles.css` from [Releases](https://github.com/BugStack27/obsidian-investment/releases), put them in `<vault>/.obsidian/plugins/bs-investment-tracker/`, restart Obsidian and enable the plugin.
+ 
+-> Upgrading from a build that used the previous plugin ID: rename `<vault>/.obsidian/plugins/obsidian-investment/` to `investment-tracker`; the plugin's `data.json` moves with the folder.
++> Upgrading from a build that used a previous plugin ID (`obsidian-investment` or `investment-tracker`): rename that folder under `<vault>/.obsidian/plugins/` to `bs-investment-tracker`; the plugin's `data.json` moves with the folder.
+ 
+ > BRAT installs a published release. If the release is still a draft, publish it first.
+ 
+@@ -56,6 +56,8 @@ Fund records use `type,date,amount[,shares][,fee][,note]`; stock records use `ty
+ | --- | --- | --- |
+ | 净值缓存时长 | 6 hours | How long NAV results stay in the in-memory cache (1–24 hours) |
+ | 基金/股票笔记默认打开模式 | Off | Whether the plugin opens fund / stock notes in source mode (on) or preview mode (off) |
++| 基金笔记默认目录 | Empty | Default vault folder `createInvestmentNote` uses for fund notes when `folderPath` is omitted |
++| 股票笔记默认目录 | Empty | Default vault folder `createInvestmentNote` uses for stock notes when `folderPath` is omitted |
+ 
+ Settings are stored in the plugin's `data.json` and are searchable in Obsidian's settings search (Obsidian 1.13.0 and later).
+ 
+@@ -76,6 +78,38 @@ Settings are stored in the plugin's `data.json` and are searchable in Obsidian's
+ - Network access is needed for quotes, NAV history and search. Records stay in your notes and remain readable offline; charts and profit fall back to cached or last-known values.
+ - Settings use the declarative settings API on Obsidian 1.13.0 and later, and fall back to the classic settings tab on older versions.
+ 
++## CLI / public API (for external agents)
++
++The plugin exposes its own parsers, validation, portfolio snapshot and import planner through Obsidian's official CLI `obsidian eval`, using the same self-discovery convention as `content-extra-render` and `moyu-mode`. External agents call the plugin instead of keeping a second copy of the note format or import rules.
++
++Prerequisites: Obsidian 1.12+ with **Settings → General → Advanced → Command line interface** enabled, and `cd` into the target vault root (`eval` matches the vault by current working directory).
++
++```powershell
++[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
++obsidian eval "code=typeof app.plugins.plugins['bs-investment-tracker']?.api?.tools === 'function'"
++obsidian eval "code=app.plugins.plugins['bs-investment-tracker'].api.tools()"
++```
++
++`tools()` returns 11 descriptors with the fixed 8-field shape (`name`, `description`, `api`, `signature`, `parameters`, `returns`, `async`, `cli`). Tools with parameters use `{{name}}` placeholders in `api` and `cli`; substitute them according to `parameters` before running. In PowerShell keep outer double quotes and JS single quotes inside `code=`.
++
++| Tool | Purpose |
++|------|---------|
++| `tools` | Self-discovery catalog (including itself) |
++| `describeContract` | Note contract derived from plugin constants: note identification, fence languages/attributes, record columns/types/aliases, date/CSV rules, `fund-holding` columns, price-alert threshold rules and profit semantics |
++| `validateNote(path?)` | Single validation entry for a note's identification and every `fund-record` / `stock-record` / `fund-holding` block; empty `path` uses the active file |
++| `listInvestmentNotes(kind?)` | List fund/stock notes with code, name, path, block presence, alert config and `shadowed` flag for duplicate codes |
++| `getPortfolio()` | Read-only snapshot of the data store: overview, cards, stocks, pending records, failed funds, price alerts, signals and recent trades |
++| `planRecordImport(notePath, rows)` | Read-only planner: status gating, normalization, duplicate/conflict detection and insertion groups; never writes |
++| `applyRecordImport(notePath, rows)` | Append `toAdd` rows to the **first** matching record block; preserves fence attributes and everything outside the block, idempotent, refuses conflicts |
++| `setStockPriceAlert(notePath, below, reason?)` | Set or clear the price-drop alert: writes `stock_alert_below` / `stock_alert_reason` in the stock note frontmatter; pass `null` as `below` to clear |
++| `createInvestmentNote(kind, code, name?, folderPath?)` | Create a fund/stock note from the plugin template; rejects duplicate codes; folder = `folderPath` → default folder setting → `FOLDER_REQUIRED`; folder must exist |
++| `writeHoldingRows(notePath, rows)` | Replace the whole `fund-holding` block (appends if missing); validates every row, 6-digit codes, ratio and active flag before writing |
++| `validateVaultNotes()` | Validate every fund/stock note in the vault: totals, per-note reports for notes with issues, duplicate-code list |
++
++Write boundary: four methods write anything — `applyRecordImport` (inner lines of the first `fund-record` / `stock-record` block), `setStockPriceAlert` (two alert fields in a stock note's frontmatter), `createInvestmentNote` (a new note file only) and `writeHoldingRows` (the `fund-holding` block inner). None touches other blocks, settings or other files. `eval` itself has no sandbox and runs with plugin privileges, so only call trusted expressions.
++
++The API contract and verification entry live in `doc/cli-public-api.md` and `target/review/cli-public-api/verify.mjs` (`node target/review/cli-public-api/verify.mjs`).
++
+ ## Development
+ 
+ ```bash
+@@ -87,7 +121,7 @@ npm run lint    # ESLint
+ 
+ Source lives in `src/`; the build output is `main.js` (not committed).
+ 
+-For local debugging, copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/investment-tracker/` and reload Obsidian.
++For local debugging, copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/bs-investment-tracker/` and reload Obsidian.
+ 
+ ## Release
+ 
+@@ -197,6 +231,8 @@ sell,2026-07-20,3000,50
+ ### 设置
+ - **净值缓存时长**：stock-sdk 净值结果的内存缓存小时数（默认 6h）。
+ - **基金/股票笔记默认打开模式**：通过插件进入基金 / 股票笔记时用**编辑模式**还是**阅读模式**（默认：关闭 = 阅读/预览模式，开启 = 编辑/源码模式；手动切换不受影响）。
++- **基金笔记默认目录**：CLI 工具 `createInvestmentNote` 未传 `folderPath` 时基金笔记的存放目录（库内相对路径，默认空）。
++- **股票笔记默认目录**：CLI 工具 `createInvestmentNote` 未传 `folderPath` 时股票笔记的存放目录（库内相对路径，默认空）。
+ 
+ 设置保存在插件的 `data.json` 中；Obsidian 1.13.0 及以上版本会把它们编入设置搜索。
+ 
+@@ -207,11 +243,11 @@ sell,2026-07-20,3000,50
+ 1. 在 **设置 → 第三方插件** 中关闭受限模式，安装并启用 **BRAT**。
+ 2. 打开 **BRAT** 设置，选择 **Add beta plugin**。
+ 3. 填入仓库地址：`BugStack27/obsidian-investment`
+-4. 确认并等待 BRAT 拉取最新 Release，然后在 **设置 → 第三方插件** 中启用 **Investment Tracker**。
++4. 确认并等待 BRAT 拉取最新 Release，然后在 **设置 → 第三方插件** 中启用 **BS Investment Tracker**。
+ 
+-手动安装：从 [Releases](https://github.com/BugStack27/obsidian-investment/releases) 下载 `main.js`、`manifest.json`、`styles.css`，放入 `<库>/.obsidian/plugins/investment-tracker/`，重启 Obsidian 后启用。
++手动安装：从 [Releases](https://github.com/BugStack27/obsidian-investment/releases) 下载 `main.js`、`manifest.json`、`styles.css`，放入 `<库>/.obsidian/plugins/bs-investment-tracker/`，重启 Obsidian 后启用。
+ 
+-> 使用过旧插件标识的库：把 `<库>/.obsidian/plugins/obsidian-investment/` 目录改名为 `investment-tracker`，设置文件 `data.json` 随目录一起迁移。
++> 使用过旧插件标识的库（`obsidian-investment` 或 `investment-tracker`）：把 `<库>/.obsidian/plugins/` 下对应目录改名为 `bs-investment-tracker`，设置文件 `data.json` 随目录一起迁移。
+ 
+ > BRAT 安装的是已发布的 Release。如果 Release 仍是 draft，需要先手动发布。
+ 
+@@ -232,6 +268,38 @@ sell,2026-07-20,3000,50
+ - 行情、净值与搜索需要联网；记录本身只存在笔记里，离线时仍可读，图表与收益回退到缓存或最近一次的数据。
+ - 设置页在 Obsidian 1.13.0 及以上使用声明式设置（可被设置搜索检索），更早的版本回退到经典设置页。
+ 
++### CLI / 公共 API（供外部 Agent 调用）
++
++插件通过 Obsidian 官方 CLI `obsidian eval` 暴露自身的解析、校验、组合快照与导入规划能力，自发现约定与 `content-extra-render`、`moyu-mode` 一致；外部 Agent 直接调用插件，不再在 skill 里另抄一份笔记格式与导入规则。
++
++前提：Obsidian 1.12+ 且开启 **设置 → 通用 → 高级 → 命令行接口**；先在目标仓库根目录执行命令（`eval` 按当前工作目录匹配仓库）。
++
++```powershell
++[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
++obsidian eval "code=typeof app.plugins.plugins['bs-investment-tracker']?.api?.tools === 'function'"
++obsidian eval "code=app.plugins.plugins['bs-investment-tracker'].api.tools()"
++```
++
++`tools()` 返回 11 条 8 字段描述符（`name`、`description`、`api`、`signature`、`parameters`、`returns`、`async`、`cli`）；带参工具的 `api` / `cli` 用 `{{参数名}}` 占位，按 `parameters` 替换后调用。PowerShell 外层用双引号、`code=` 内 JS 用单引号。
++
++| 工具 | 用途 |
++|------|------|
++| `tools` | 自发现清单（含自身） |
++| `describeContract` | 由插件真实常量派生的笔记契约：笔记识别、受管块与围栏属性、record 列/类型/别名、日期与 CSV 规则、`fund-holding` 列、价格提醒阈值规则与收益口径 |
++| `validateNote(path?)` | 唯一校验入口：校验笔记识别与全部 `fund-record` / `stock-record` / `fund-holding` 块；`path` 留空取当前激活笔记 |
++| `listInvestmentNotes(kind?)` | 列出基金/股票笔记的代码、名称、路径、块是否存在、提醒配置与重复代码的 `shadowed` 标记 |
++| `getPortfolio()` | 只读读取数据中枢快照：总览、基金/股票卡片、待确认记录、加载失败基金、价格提醒、信号与近期操作 |
++| `planRecordImport(notePath, rows)` | 只读导入规划：状态拦截、归一化、去重/冲突与插入锚点分组，不写笔记 |
++| `applyRecordImport(notePath, rows)` | 把 `toAdd` 追加进**第一个**匹配的 record 代码块；保留围栏属性与块外全文，幂等，存在冲突时拒绝写入 |
++| `setStockPriceAlert(notePath, below, reason?)` | 设置或清除价格下破提醒：写股票笔记 frontmatter 的 `stock_alert_below` / `stock_alert_reason`；`below` 传 `null` 清除 |
++| `createInvestmentNote(kind, code, name?, folderPath?)` | 按插件模板新建基金/股票笔记；拒绝同代码重复笔记；目录 = `folderPath` → 设置默认目录 → `FOLDER_REQUIRED`；目录必须已存在 |
++| `writeHoldingRows(notePath, rows)` | 整体替换 `fund-holding` 块（无块则文末追加）；代码取 6 位、比例与当前持仓校验通过才写入，任一行非法整批不写 |
++| `validateVaultNotes()` | 全库校验基金/股票笔记：汇总总数、有问题的笔记报告与重复代码列表 |
++
++写入边界：四个方法会写内容——`applyRecordImport`（第一个 `fund-record` / `stock-record` 块内部的行）、`setStockPriceAlert`（股票笔记 frontmatter 两个提醒字段）、`createInvestmentNote`（仅新建一篇笔记）与 `writeHoldingRows`（`fund-holding` 块内部）；都不碰其他块、设置或其他文件。`eval` 本身无沙箱、权限等同插件，只调用可信表达式。
++
++契约与验证入口：`doc/cli-public-api.md`、`target/review/cli-public-api/verify.mjs`（运行 `node target/review/cli-public-api/verify.mjs`）。
++
+ ### 开发
+ 
+ ```bash
+@@ -243,7 +311,7 @@ npm run lint    # ESLint 检查
+ 
+ 源码位于 `src/`，构建产物为 `main.js`（不纳入版本控制）。
+ 
+-本地调试时，把 `main.js`、`manifest.json`、`styles.css` 复制到 `<库>/.obsidian/plugins/investment-tracker/`，重载 Obsidian 即可。
++本地调试时，把 `main.js`、`manifest.json`、`styles.css` 复制到 `<库>/.obsidian/plugins/bs-investment-tracker/`，重载 Obsidian 即可。
+ 
+ ### 发布
+ 
+diff --git a/eslint.config.mts b/eslint.config.mts
+index 8131bfa..e5db1a5 100644
+--- a/eslint.config.mts
++++ b/eslint.config.mts
+@@ -10,6 +10,7 @@ export default defineConfig(
+ 		'version-bump.mjs',
+ 		'versions.json',
+ 		'main.js',
++		'target',
+ 		'package.json',
+ 		'package-lock.json',
+ 		'tsconfig.json',
+diff --git a/manifest.json b/manifest.json
+index 19901d8..5f8df48 100644
+--- a/manifest.json
++++ b/manifest.json
+@@ -1,6 +1,6 @@
+ {
+-	"id": "investment-tracker",
+-	"name": "Investment Tracker",
++	"id": "bs-investment-tracker",
++	"name": "BS Investment Tracker",
+ 	"version": "0.4.0",
+ 	"minAppVersion": "1.7.2",
+ 	"description": "Record fund and A-share trades in notes as code blocks, render them as editable tables, and compute holdings, profit and net-value charts.",
+diff --git a/src/main.ts b/src/main.ts
+index e4dcb1f..ea7f8aa 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -1,10 +1,15 @@
+ import { MarkdownView, Notice, Plugin, TAbstractFile, TFile, TFolder, setIcon } from 'obsidian';
++import { createPublicApi, type InvestmentPublicApi } from './api/public-api';
+ import { InvestmentDataStore, type StoreSnapshot } from './data/investmentStore';
+ import { todayProfitDateLabel } from './services/portfolioOverview';
+ import { activePositionTarget } from './services/positionTargets';
+ import { resolveAvailableShares } from './services/positionHolding';
+ import { type SignalStatus, isSignalWindow } from './services/signalAlerts';
+ import { searchFunds, searchStocks, setCacheHours } from './services/stockSdk';
++import {
++	buildInvestmentNoteContent,
++	safeNoteBase,
++} from './services/noteCreation';
+ import { DEFAULT_SETTINGS, InvestmentSettingTab, InvestmentSettings } from './settings';
+ import { RECORD_BLOCK_LANG, STOCK_RECORD_BLOCK_LANG } from './types';
+ import { ChannelModal } from './ui/channelModal';
+@@ -33,6 +38,8 @@ export default class InvestmentPlugin extends Plugin {
+ 	settings!: InvestmentSettings;
+ 	/** 全项目数据流中枢：统一缓存净值/估值/卡片/汇总/信号，各视图订阅快照渲染 */
+ 	store!: InvestmentDataStore;
++	/** 供 Obsidian 官方 CLI eval 调用的公共 API（只读查询 + 受限记录写入） */
++	api!: InvestmentPublicApi;
+ 
+ 	private statusEl: HTMLElement | null = null;
+ 	private todayUnsub: (() => void) | null = null;
+@@ -46,6 +53,7 @@ export default class InvestmentPlugin extends Plugin {
+ 		await this.loadSettings();
+ 		setCacheHours(this.settings.navCacheHours);
+ 		this.store = new InvestmentDataStore(this);
++		this.api = createPublicApi(this);
+ 
+ 		registerRecordBlock(this);
+ 		registerStockRecordBlock(this);
+@@ -278,7 +286,7 @@ export default class InvestmentPlugin extends Plugin {
+ 	}
+ 
+ 	private async createFundNote(folder: TFolder, pick: SearchPick): Promise<void> {
+-		const safe = (pick.name || pick.code).replace(/[\\/:*?"<>|]/g, ' ').trim() || pick.code;
++		const safe = safeNoteBase(pick.name, pick.code);
+ 		const dir = folder.path === '/' ? '' : folder.path;
+ 		let fileName = `${safe}.md`;
+ 		let i = 2;
+@@ -287,18 +295,7 @@ export default class InvestmentPlugin extends Plugin {
+ 			i++;
+ 		}
+ 
+-		const content = [
+-			'---',
+-			`fund_code: "${pick.code}"`,
+-			'tags:',
+-			'  - fund-investment',
+-			'---',
+-			'',
+-			`# ${pick.name}`,
+-			'',
+-			FUND_RECORD_BLOCK_TEMPLATE,
+-			'',
+-		].join('\n');
++		const content = buildInvestmentNoteContent('fund', pick.code, pick.name || pick.code);
+ 
+ 		await this.app.vault.create(`${dir}/${fileName}`, content);
+ 		const created = this.app.vault.getAbstractFileByPath(`${dir}/${fileName}`);
+@@ -312,7 +309,7 @@ export default class InvestmentPlugin extends Plugin {
+ 	}
+ 
+ 	private async createStockNote(folder: TFolder, pick: SearchPick): Promise<void> {
+-		const safe = (pick.name || pick.code).replace(/[\\/:*?"<>|]/g, ' ').trim() || pick.code;
++		const safe = safeNoteBase(pick.name, pick.code);
+ 		const dir = folder.path === '/' ? '' : folder.path;
+ 		let fileName = `${safe}.md`;
+ 		let i = 2;
+@@ -321,18 +318,7 @@ export default class InvestmentPlugin extends Plugin {
+ 			i++;
+ 		}
+ 
+-		const content = [
+-			'---',
+-			`stock_code: "${pick.code}"`,
+-			'tags:',
+-			'  - stock-investment',
+-			'---',
+-			'',
+-			`# ${pick.name}`,
+-			'',
+-			STOCK_RECORD_BLOCK_TEMPLATE,
+-			'',
+-		].join('\n');
++		const content = buildInvestmentNoteContent('stock', pick.code, pick.name || pick.code);
+ 
+ 		await this.app.vault.create(`${dir}/${fileName}`, content);
+ 		const created = this.app.vault.getAbstractFileByPath(`${dir}/${fileName}`);
+diff --git a/src/settings.ts b/src/settings.ts
+index a19a46e..6b7f602 100644
+--- a/src/settings.ts
++++ b/src/settings.ts
+@@ -25,6 +25,22 @@ export interface InvestmentSettings {
+ 	signalStatusRecord?: SignalStatusRecord;
+ 	/** 当日已通知过的价格提醒代码：recordDate 不一致时全部失效 */
+ 	priceAlertNotifyRecord?: PriceAlertNotifyRecord;
++	/** CLI createInvestmentNote 的基金笔记默认目录（库内相对路径，空=未设置） */
++	fundFolder: string;
++	/** CLI createInvestmentNote 的股票笔记默认目录（库内相对路径，空=未设置） */
++	stockFolder: string;
++}
++
++/** 归一化设置里的默认目录：\ 转 /、去首尾与重复 /；含 .. 返回 null（不写入） */
++export function normalizeSettingFolder(raw: unknown): string | null {
++	if (typeof raw !== 'string') return null;
++	const parts = raw
++		.trim()
++		.replace(/\\/g, '/')
++		.split('/')
++		.filter((part) => part.length > 0 && part !== '.');
++	if (parts.some((part) => part === '..')) return null;
++	return parts.join('/');
+ }
+ 
+ export const DEFAULT_SETTINGS: InvestmentSettings = {
+@@ -34,6 +50,8 @@ export const DEFAULT_SETTINGS: InvestmentSettings = {
+ 	trendChannelConfig: {},
+ 	signalStatusRecord: { recordDate: '' },
+ 	priceAlertNotifyRecord: { recordDate: '', codes: [] },
++	fundFolder: '',
++	stockFolder: '',
+ };
+ 
+ /**
+@@ -67,6 +85,16 @@ export class InvestmentSettingTab extends PluginSettingTab {
+ 				desc: '通过插件打开基金/股票笔记（从侧栏"全部基金"卡片点击、"近期操作"列表点击、或"添加基金/股票"新建后）时，默认使用编辑模式还是阅读模式；开启 = 编辑模式，关闭 = 阅读模式。',
+ 				control: { type: 'toggle', key: 'openFundInEdit' },
+ 			},
++			{
++				name: '基金笔记默认目录',
++				desc: '通过命令行接口新建基金笔记、未传目录参数时的存放目录（库内相对路径）；留空表示未设置，调用时必须显式传入目录。',
++				control: { type: 'folder', key: 'fundFolder', includeRoot: false },
++			},
++			{
++				name: '股票笔记默认目录',
++				desc: '通过命令行接口新建股票笔记、未传目录参数时的存放目录（库内相对路径）；留空表示未设置，调用时必须显式传入目录。',
++				control: { type: 'folder', key: 'stockFolder', includeRoot: false },
++			},
+ 		];
+ 	}
+ 
+@@ -77,6 +105,10 @@ export class InvestmentSettingTab extends PluginSettingTab {
+ 				return settings.navCacheHours;
+ 			case 'openFundInEdit':
+ 				return settings.openFundInEdit;
++			case 'fundFolder':
++				return settings.fundFolder;
++			case 'stockFolder':
++				return settings.stockFolder;
+ 			default:
+ 				return undefined;
+ 		}
+@@ -97,6 +129,18 @@ export class InvestmentSettingTab extends PluginSettingTab {
+ 			case 'openFundInEdit':
+ 				settings.openFundInEdit = Boolean(value);
+ 				break;
++			case 'fundFolder': {
++				const folder = normalizeSettingFolder(value);
++				if (folder == null) return;
++				settings.fundFolder = folder;
++				break;
++			}
++			case 'stockFolder': {
++				const folder = normalizeSettingFolder(value);
++				if (folder == null) return;
++				settings.stockFolder = folder;
++				break;
++			}
+ 			default:
+ 				return;
+ 		}
+@@ -133,5 +177,23 @@ export class InvestmentSettingTab extends PluginSettingTab {
+ 						await this.applyChange('openFundInEdit', value);
+ 					}),
+ 			);
++
++		new Setting(containerEl)
++			.setName('基金笔记默认目录')
++			.setDesc('通过命令行接口新建基金笔记、未传目录参数时的存放目录（库内相对路径）；留空表示未设置。')
++			.addText((text) =>
++				text.setValue(this.plugin.settings.fundFolder).onChange(async (value) => {
++					await this.applyChange('fundFolder', value);
++				}),
++			);
++
++		new Setting(containerEl)
++			.setName('股票笔记默认目录')
++			.setDesc('通过命令行接口新建股票笔记、未传目录参数时的存放目录（库内相对路径）；留空表示未设置。')
++			.addText((text) =>
++				text.setValue(this.plugin.settings.stockFolder).onChange(async (value) => {
++					await this.applyChange('stockFolder', value);
++				}),
++			);
+ 	}
+ }
+\ No newline at end of file
+diff --git a/src/ui/priceAlertModal.ts b/src/ui/priceAlertModal.ts
+index 29f8891..2c413ff 100644
+--- a/src/ui/priceAlertModal.ts
++++ b/src/ui/priceAlertModal.ts
+@@ -6,6 +6,7 @@ import {
+ 	type PriceAlertSnapshot,
+ } from '../utils/priceAlertCalc';
+ import { fmtMoney, fmtPercent, profitColor } from '../utils/format';
++import { applyPriceAlertFrontmatter } from '../utils/frontmatter';
+ import { openTradeNote } from './tradeList';
+ 
+ /** 设置弹窗的标的：配置来自股票笔记 frontmatter，保存也写回该笔记 */
+@@ -241,10 +242,7 @@ export class PriceAlertEditModal extends Modal {
+ 		const reason = this.reasonInput.trim();
+ 		try {
+ 			await this.plugin.app.fileManager.processFrontMatter(file, (frontmatter) => {
+-				const fm = frontmatter as Record<string, unknown>;
+-				fm.stock_alert_below = below;
+-				if (reason) fm.stock_alert_reason = reason;
+-				else delete fm.stock_alert_reason;
++				applyPriceAlertFrontmatter(frontmatter as Record<string, unknown>, below, reason);
+ 			});
+ 			new Notice(`已更新 ${this.target.name} 的价格提醒`);
+ 			this.close();
+@@ -261,9 +259,7 @@ export class PriceAlertEditModal extends Modal {
+ 		}
+ 		try {
+ 			await this.plugin.app.fileManager.processFrontMatter(file, (frontmatter) => {
+-				const fm = frontmatter as Record<string, unknown>;
+-				delete fm.stock_alert_below;
+-				delete fm.stock_alert_reason;
++				applyPriceAlertFrontmatter(frontmatter as Record<string, unknown>, null);
+ 			});
+ 			new Notice(`已关闭 ${this.target.name} 的价格提醒`);
+ 			this.close();
+diff --git a/src/utils/frontmatter.ts b/src/utils/frontmatter.ts
+index d75ce5e..8b0b144 100644
+--- a/src/utils/frontmatter.ts
++++ b/src/utils/frontmatter.ts
+@@ -3,6 +3,12 @@ import { parseAlertBelow } from './priceAlertCalc';
+ 
+ export const TAG = 'fund-investment';
+ export const STOCK_TAG = 'stock-investment';
++export const FUND_CODE_FIELD = 'fund_code';
++export const FUND_CODE_ALIAS_FIELD = 'fundCode';
++export const STOCK_CODE_FIELD = 'stock_code';
++export const STOCK_CODE_ALIAS_FIELD = 'stockCode';
++export const ALERT_BELOW_FIELD = 'stock_alert_below';
++export const ALERT_REASON_FIELD = 'stock_alert_reason';
+ 
+ /** 归一化 frontmatter tags：可以是字符串或数组 */
+ function normalizeTags(tags: unknown): string[] {
+@@ -19,7 +25,7 @@ export interface FundNoteInfo {
+ }
+ 
+ /** 基金代码统一为 6 位；YAML 数字会丢失前导 0（如 020274→20274），据此补齐 */
+-function padCode(code: string): string {
++export function normalizeFundCode(code: string): string {
+ 	const digits = code.replace(/\D/g, '');
+ 	return digits.length > 0 ? digits.padStart(6, '0') : '';
+ }
+@@ -27,8 +33,9 @@ function padCode(code: string): string {
+ /** 从文件的 frontmatter 读取基金代码与基金标签标记 */
+ export function readFundNoteInfo(frontmatter?: FrontMatterCache | null): FundNoteInfo {
+ 	if (!frontmatter) return { code: null, hasFundTag: false };
+-	const raw: unknown = (frontmatter as Record<string, unknown>)['fund_code'] ?? (frontmatter as Record<string, unknown>)['fundCode'];
+-	const code = typeof raw === 'string' || typeof raw === 'number' ? padCode(String(raw)) : '';
++	const raw: unknown =
++		(frontmatter as Record<string, unknown>)[FUND_CODE_FIELD] ?? (frontmatter as Record<string, unknown>)[FUND_CODE_ALIAS_FIELD];
++	const code = typeof raw === 'string' || typeof raw === 'number' ? normalizeFundCode(String(raw)) : '';
+ 	const tags = normalizeTags(frontmatter.tags);
+ 	return { code: code || null, hasFundTag: tags.includes(TAG) };
+ }
+@@ -58,19 +65,38 @@ function readAlertReason(raw: unknown): string {
+ export function readStockNoteInfo(frontmatter?: FrontMatterCache | null): StockNoteInfo {
+ 	if (!frontmatter) return { code: null, hasStockTag: false, alertBelow: null, alertReason: '' };
+ 	const raw: unknown =
+-		(frontmatter as Record<string, unknown>)['stock_code'] ??
+-		(frontmatter as Record<string, unknown>)['stockCode'];
++		(frontmatter as Record<string, unknown>)[STOCK_CODE_FIELD] ?? (frontmatter as Record<string, unknown>)[STOCK_CODE_ALIAS_FIELD];
+ 	const code = typeof raw === 'string' || typeof raw === 'number' ? String(raw).trim() : '';
+ 	const tags = normalizeTags(frontmatter.tags);
+ 	return {
+ 		code: code || null,
+ 		hasStockTag: tags.includes(STOCK_TAG),
+-		alertBelow: parseAlertBelow((frontmatter as Record<string, unknown>)['stock_alert_below']),
+-		alertReason: readAlertReason((frontmatter as Record<string, unknown>)['stock_alert_reason']),
++		alertBelow: parseAlertBelow((frontmatter as Record<string, unknown>)[ALERT_BELOW_FIELD]),
++		alertReason: readAlertReason((frontmatter as Record<string, unknown>)[ALERT_REASON_FIELD]),
+ 	};
+ }
+ 
+ /** 判断文件是否命中股票笔记的展示条件 */
+ export function isStockNote(code: string | null, hasStockTag: boolean): boolean {
+ 	return Boolean(code && hasStockTag);
++}
++
++/**
++ * 写入/清除股票价格提醒的 frontmatter 字段（唯一写入口，弹窗与 CLI 共用）：
++ * below 为正数时写 stock_alert_below，reason 非空才写 stock_alert_reason；below 为 null 时两个字段都删除。
++ */
++export function applyPriceAlertFrontmatter(
++	frontmatter: Record<string, unknown>,
++	below: number | null,
++	reason = '',
++): void {
++	if (below == null) {
++		delete frontmatter[ALERT_BELOW_FIELD];
++		delete frontmatter[ALERT_REASON_FIELD];
++		return;
++	}
++	frontmatter[ALERT_BELOW_FIELD] = below;
++	const trimmed = reason.trim();
++	if (trimmed) frontmatter[ALERT_REASON_FIELD] = trimmed;
++	else delete frontmatter[ALERT_REASON_FIELD];
+ }
+\ No newline at end of file
+diff --git a/src/utils/holdingBlock.ts b/src/utils/holdingBlock.ts
+index 3badd76..912b008 100644
+--- a/src/utils/holdingBlock.ts
++++ b/src/utils/holdingBlock.ts
+@@ -16,7 +16,11 @@ export interface FundHoldingRow {
+ 	active: boolean;
+ }
+ 
+-const HOLDING_HEADER = '编码,名称,比例,当前持仓';
++/** fund-holding 列标题（数据列顺序：编码,名称,比例,当前持仓） */
++export const HOLDING_HEADER = '编码,名称,比例,当前持仓';
++
++/** fund-holding 第 4 列视为「当前持仓」的取值（大小写不敏感，其余均判否） */
++export const HOLDING_ACTIVE_VALUES = ['y', 'yes', 'true', '1', '是'];
+ 
+ /** 归一化股票代码：取数字后 6 位（容忍 sh600519 等前缀）；无法得到 6 位返回 null */
+ export function normalizeHoldingCode(raw: string): string | null {
+@@ -32,7 +36,8 @@ function toRatio(v: string | undefined): number | null {
+ }
+ 
+ function isActiveValue(v: string | undefined): boolean {
+-	return /^(y|yes|true|1|是)$/i.test((v ?? '').trim());
++	const lower = (v ?? '').trim().toLowerCase();
++	return HOLDING_ACTIVE_VALUES.includes(lower);
+ }
+ 
+ /**
+@@ -90,13 +95,17 @@ export async function writeHoldingRows(app: App, filePath: string, rows: FundHol
+ 	if (!(file instanceof TFile)) throw new Error('找不到基金笔记文件');
+ 	const inner = serializeHoldingRows(rows).split('\n');
+ 	await app.vault.process(file, (content) => {
++		const eol = content.includes('\r\n') ? '\r\n' : '\n';
+ 		const normalized = content.replace(/\r\n/g, '\n');
+ 		const lines = normalized.split('\n');
+ 		const block = findBlockRange(lines, HOLDING_BLOCK_LANG);
++		let next: string;
+ 		if (block) {
+-			return [...lines.slice(0, block.innerStart), ...inner, ...lines.slice(block.innerEnd)].join('\n');
++			next = [...lines.slice(0, block.innerStart), ...inner, ...lines.slice(block.innerEnd)].join('\n');
++		} else {
++			const sep = normalized.length === 0 || normalized.endsWith('\n') ? '\n' : '\n\n';
++			next = `${normalized}${sep}\`\`\`${HOLDING_BLOCK_LANG}\n${inner.join('\n')}\n\`\`\`\n`;
+ 		}
+-		const sep = normalized.length === 0 || normalized.endsWith('\n') ? '\n' : '\n\n';
+-		return `${normalized}${sep}\`\`\`${HOLDING_BLOCK_LANG}\n${inner.join('\n')}\n\`\`\`\n`;
++		return eol === '\r\n' ? next.replace(/\n/g, '\r\n') : next;
+ 	});
+ }
+diff --git a/src/utils/recordParser.ts b/src/utils/recordParser.ts
+index 5f5fb56..088de0c 100644
+--- a/src/utils/recordParser.ts
++++ b/src/utils/recordParser.ts
+@@ -13,13 +13,14 @@ function isBlankOrComment(line: string): boolean {
+ 	return t.length === 0 || t.startsWith('#');
+ }
+ 
+-const RECORD_TYPES = ['buy', 'sell', 'dividend'];
++/** 记录类型白名单（大小写不敏感）；类型别名映射见 services/recordImport.ts */
++export const RECORD_TYPES = ['buy', 'sell', 'dividend'] as const;
+ 
+ /** 长得像日期的单元格，用于识别"列错位"与"疑似记录行" */
+ const DATE_LIKE = /\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/;
+ 
+ function isKnownType(v: string | undefined): boolean {
+-	return RECORD_TYPES.includes((v ?? '').trim().toLowerCase());
++	return (RECORD_TYPES as readonly string[]).includes((v ?? '').trim().toLowerCase());
+ }
+ 
+ /**
+diff --git a/doc/cli-public-api.md b/doc/cli-public-api.md
+new file mode 100644
+index 0000000..b32fafb
+--- /dev/null
++++ b/doc/cli-public-api.md
+@@ -0,0 +1,40 @@
++---
++date: 2026-12-27
++description: 投资插件 obsidian eval 公共 API（tools 自发现、契约、校验、组合快照、导入规划、建笔记、持仓块与受限写回），并收敛 obsidian-note skill 重复规则
++status: accepted
++---
++
++# CLI 公共 API 与 Skill 能力内化 — 决策记录
++
++> 为外部 Agent 提供与插件同源的查询、校验、建笔记与写入通道，避免 skill 手抄规则与脚本漂移。
++> ✅ 已验收（2026-12-27）
++
++## 1. 约束
++
++- [约束] 对外能力只通过 `app.plugins.plugins['bs-investment-tracker'].api` 暴露，`api.tools()` 返回 11 个 8 字段描述符清单，新增方法必须同步 `TOOL_CATALOG` ｜ 失效条件：公共 API 破坏性改名
++- [约束] 写操作仅限四个方法：`applyRecordImport` 只插首个 record 块内行；`setStockPriceAlert` 只写股票 frontmatter 两个提醒字段；`createInvestmentNote` 只新建笔记（目录优先级 folderPath → 设置默认目录 → `FOLDER_REQUIRED`，目录必须存在、不自动创建）；`writeHoldingRows` 只整体替换 `fund-holding` 块且先全行校验 ｜ 失效条件：需要写其他块、设置或其他文件
++- [约束] 契约、校验、建笔记与写回必须复用现有模块（`parseRecordSource`、`serializeTransaction`、`parseFenceAttrs`、`parseHoldingSource`、`serializeHoldingRows`、`applyPriceAlertFrontmatter`、`buildInvestmentNoteContent`），禁止在 API 层另抄常量或模板 ｜ 失效条件：相应模块改名或重建
++- [约束] 导入规划顺序固定：状态拦截（撤销/失败不入库，未确认仅告警）→ 类型别名/日期/字段校验 → 与既有记录去重或冲突 → 输入内去重 ｜ 失效条件：用户显式修改状态词表或主键
++- [偏好] 本次只改插件仓库，obsidian-note 的 skill 与 vault 插件不在范围；skill 侧以 `api.tools()` 自发现为准 ｜ 适用范围：note 侧收口时
++
++## 2. 入口与锚点
++
++- 启动 / 验证：`npm run build && npm run lint && node target/review/cli-public-api/verify.mjs`；证据包在 `target/review/cli-public-api/`
++- `createPublicApi` / `TOOL_CATALOG` / `buildContract` / `validateNoteContent` / `validateVaultNotes` — API 装配、清单、契约与校验（`src/api/`）
++- `planRecordImportContent` / `applyImportPlanToContent` — 导入规划与块内插入（`src/services/`）
++- `createInvestmentNoteInVault` / `writeHoldingRowsInVault` — 新建笔记与持仓块写回（`src/services/`）
++- `applyPriceAlertFrontmatter` / `writeHoldingRows` / `InvestmentPlugin.api` — 共享写入口与挂载点（`src/utils/`、`src/`）
++
++## 3. 已否决的路
++
++- 继续在 obsidian-note 的 `fund-trade-import` 里维护 `plan_trades.py` 的独立 CSV/日期/去重/锚点实现 — 与插件解析器口径漂移（已出现 `2026-7-8` 拒录、备注逗号被替换），由 `planRecordImport` 取代。
++- 首版暴露依赖网络请求的净值/K线/指标分析工具 — CLI 变重且离线验证需网络桩，暂不做。
++- 四个白名单写入之外的写入（其他块、设置或任意文件）、建笔记时自动创建目录 — 与授权边界冲突，不提供。
++
++## 4. 已知边界
++
++- `obsidian eval` 需 Obsidian 1.12+ 且用户开启 CLI；无沙箱、权限等同插件；按当前工作目录匹配 vault，须 `cd` 到目标仓库根目录。
++- 基金/股票默认目录设置默认空：未配置且未传 `folderPath` 时 `createInvestmentNote` 报 `FOLDER_REQUIRED`；设置页在 1.13+ 用文件夹控件，旧版回退文本框。
++- `obsidian-note` 仍装着旧 id `investment-tracker` 且 skill 中多处引用旧 id；迁移并重装 `bs-investment-tracker` 前，新 API 在 note 库不可用。
++- 混合换行的笔记写回时按笔记是否含 CRLF 统一为 CRLF 或 LF；纯 CRLF 与纯 LF 逐字保留，混合换行会归一。
++- 验证脚本的反事实对照依赖同级仓库 `../obsidian-note` 的旧脚本，换目录会显式报缺失而非静默通过。
+diff --git a/src/api/contract.ts b/src/api/contract.ts
+new file mode 100644
+index 0000000..e78f75b
+--- /dev/null
++++ b/src/api/contract.ts
+@@ -0,0 +1,125 @@
++import { RECORD_BLOCK_LANG, STOCK_RECORD_BLOCK_LANG } from '../types';
++import { FUND_RECORD_ATTRS } from '../utils/blockAttrs';
++import {
++	ALERT_BELOW_FIELD,
++	ALERT_REASON_FIELD,
++	FUND_CODE_ALIAS_FIELD,
++	FUND_CODE_FIELD,
++	STOCK_CODE_ALIAS_FIELD,
++	STOCK_CODE_FIELD,
++	STOCK_TAG,
++	TAG,
++} from '../utils/frontmatter';
++import { HOLDING_ACTIVE_VALUES, HOLDING_BLOCK_LANG, HOLDING_HEADER } from '../utils/holdingBlock';
++import { RECORD_TYPES } from '../utils/recordParser';
++import {
++	CANCELLED_STATUS,
++	PENDING_STATUS,
++	RECORD_TYPE_ALIASES,
++} from '../services/recordImport';
++import type { InvestmentContract } from './types';
++
++/** 由插件真实常量拼装的笔记契约；修改常量后此处自动跟随，不在 API 层另抄一份。 */
++export function buildContract(
++	pluginId: string,
++	settings?: { fundFolder?: string; stockFolder?: string },
++): InvestmentContract {
++	const holdingColumns = HOLDING_HEADER.split(',');
++	return {
++		pluginId,
++		noteIdentification: {
++			fund: {
++				codeField: FUND_CODE_FIELD,
++				codeAliasField: FUND_CODE_ALIAS_FIELD,
++				tag: TAG,
++				codeRule: '代码去掉非数字后左补 0 至 6 位；缺代码或缺标签都不识别',
++			},
++			stock: {
++				codeField: STOCK_CODE_FIELD,
++				codeAliasField: STOCK_CODE_ALIAS_FIELD,
++				tag: STOCK_TAG,
++				codeRule: '代码只 trim，不补位；支持 600519 / sh600519 等写法；缺代码或缺标签都不识别',
++			},
++			duplicateCodeRule:
++				'同一代码存在多篇笔记时按 vault 文件遍历顺序只统计首篇，其余不参与汇总与提醒',
++			blocks: {
++				fundRecord: RECORD_BLOCK_LANG,
++				stockRecord: STOCK_RECORD_BLOCK_LANG,
++				holding: HOLDING_BLOCK_LANG,
++			},
++		},
++		blockAttrs: FUND_RECORD_ATTRS.map((attr) => ({
++			name: attr.name,
++			desc: attr.desc,
++			appliesTo: RECORD_BLOCK_LANG,
++			matching: '围栏行空白分隔、大小写不敏感；未识别属性在块顶告警',
++		})),
++		record: {
++			columns: ['type', 'date', 'amount', 'shares', 'fee', 'note'],
++			types: [...RECORD_TYPES],
++			typeAliases: { ...RECORD_TYPE_ALIASES },
++			dateRule:
++				'交易日期必须为合法 YYYY-MM-DD；解析时容忍 1 位月/日并归一化（如 2026-7-8 → 2026-07-08）；拒绝 / . 分隔与 8 位紧凑写法',
++			commentRule: '空行与 # 开头的行忽略；块内不写表头或 Markdown 表格',
++			csvRule: '按 CSV 解析；备注含逗号时整格用双引号包起；写入时由插件自动引用转义',
++			missingRules: {
++				fundBuy: '买入金额、份额至少填一项，缺的一项按记录日或其后最近净值推导；无净值则待确认',
++				fundSell: '卖出必须填份额（金额可空，按净值推导）；仅填金额不会减少持仓',
++				stock: '股票无净值推导：买入金额与数量都必需，卖出必须有数量；分红只填金额',
++				dividend: '分红只填金额，份额与手续费可空；分红不改变持有份额',
++				fee: '手续费可空；按资金流处理：买入计入成本，卖出与分红冲减回款',
++			},
++			multipleBlocksRule:
++				'多个同类 record 块都会渲染，但加仓/编辑/删除/导入写回只作用于第一个块',
++			importPlannerRules: {
++				cancelledStatusKeywords: [...CANCELLED_STATUS],
++				pendingStatusKeywords: [...PENDING_STATUS],
++				duplicateKey: '归一化后的（日期, 金额）；金额为空时用（日期, 份额）；份额/手续费/备注不参与',
++				order: '先状态拦截 → 类型/日期/字段校验 → 与既有记录去重或冲突 → 输入内去重',
++			},
++		},
++		holding: {
++			columns: holdingColumns,
++			headerLine: HOLDING_HEADER,
++			activeValues: [...HOLDING_ACTIVE_VALUES],
++			rules: [
++				'该块不渲染成表格，由插件读取；不要改成 Markdown 表格',
++				'第 4 列写 是（或 y/yes/true/1）才视为当前持仓；写出第 4 列后留空或其他值均判否；只写 2~3 列默认是',
++				'代码取数字后 6 位；重复代码只保留首行；表头行与 # 注释会被跳过',
++			],
++		},
++		noteCreation: {
++			fundFolder: settings?.fundFolder ?? '',
++			stockFolder: settings?.stockFolder ?? '',
++			folderRule:
++				'createInvestmentNote 目录优先级：folderPath（非空）→ 设置里该类型默认目录 → FOLDER_REQUIRED；显式传 "/" 表示库根；目录必须已存在，不自动创建',
++			codeRule:
++				'基金代码须为 1~6 位数字并自动补齐 6 位；股票代码须为 1~16 位字母/数字/点；同类型同代码已存在笔记时拒绝创建',
++			filenameRule:
++				'文件名主体取 name（未传或为空回退 code），非法字符 [\\\\/:*?"<>|] 转空格并压缩空白；重名自动追加 " 2"、" 3"…',
++		},
++		priceAlert: {
++			belowField: ALERT_BELOW_FIELD,
++			reasonField: ALERT_REASON_FIELD,
++			thresholdRule: '必须是有限正数；留空或非法即退出监控',
++			triggerRule: '现价严格小于阈值才触发；停牌或无行情不触发',
++			oncePerDayRule: `${ALERT_BELOW_FIELD} 来自股票笔记 frontmatter；每只股票每自然日最多通知一次`,
++		},
++		calc: {
++			pending: '待确认记录不计入持仓与收益；总资产没变时先查此类记录',
++			totalProfit: '总收益 = 持仓市值 − 净投入 + 累计分红；手续费按资金流计入成本或冲减回款',
++			totalProfitRate: '总收益率分母为累计买入金额（含买入手续费），不用净投入',
++			annualized: '基金年化用 XIRR；股票不计入年化与今日盈亏',
++			unpricedStocks: '行情不可得的股票不计为 0，也不计入资产与收益，而是点名「N 只股票无行情，未纳入统计」',
++			persistence: '记录只存在笔记本地；净值与行情只用于计算，不会写回记录',
++		},
++		rules: {
++			fundRecord:
++				'由插件渲染为可编辑表格并计算持仓/收益；每行一条 CSV，类型为 buy/sell/dividend，日期 YYYY-MM-DD，缺净值行显示待确认',
++			stockRecord:
++				'由插件渲染并汇总股票持仓与收益；每行类型同基金，金额与数量都要填；有卖出或分红时额外展示总收益卡',
++			holding: '手动补充基金持仓，供估值/持仓分析读取；按当前持仓标记过滤',
++			priceAlert: `在股票笔记 frontmatter 写 ${ALERT_BELOW_FIELD} 与 ${ALERT_REASON_FIELD}；修改后由插件监控并在跌破时通知`,
++		},
++	};
++}
+diff --git a/src/api/public-api.ts b/src/api/public-api.ts
+new file mode 100644
+index 0000000..0761985
+--- /dev/null
++++ b/src/api/public-api.ts
+@@ -0,0 +1,389 @@
++import { TFile, type App } from 'obsidian';
++import type { StoreSnapshot } from '../data/investmentStore';
++import { RECORD_BLOCK_LANG, STOCK_RECORD_BLOCK_LANG } from '../types';
++import { findBlockRange } from '../utils/recordMutation';
++import { firstHeading } from '../services/fundAnalysis';
++import {
++	applyPriceAlertFrontmatter,
++	isFundNote,
++	isStockNote,
++	readFundNoteInfo,
++	readStockNoteInfo,
++} from '../utils/frontmatter';
++import { parseAlertBelow } from '../utils/priceAlertCalc';
++import { HOLDING_BLOCK_LANG } from '../utils/holdingBlock';
++import {
++	applyImportPlanToContent,
++	failedImportPlan,
++	planRecordImportContent,
++	type ImportApplyResult,
++	type ImportPlan,
++	type ImportRowInput,
++} from '../services/recordImport';
++import { buildContract } from './contract';
++import { getToolCatalog, PLUGIN_ID } from './tool-catalog';
++import type {
++	InvestmentContract,
++	InvestmentNoteSummary,
++	InvestmentToolDescriptor,
++	NoteReport,
++	PortfolioReport,
++	PriceAlertUpdateResult,
++} from './types';
++import { validateNoteContent, validateVaultNotes as runValidateVaultNotes, type VaultValidationReport } from './validation';
++import type { InvestmentSettings } from '../settings';
++import { createInvestmentNoteInVault, type NoteCreateResult } from '../services/noteCreation';
++import {
++	writeHoldingRowsInVault,
++	type HoldingRowInput,
++	type HoldingWriteResult,
++} from '../services/holdingWrite';
++
++/** Minimal host shape so the API stays testable without a full Obsidian Plugin instance. */
++export interface InvestmentApiHost {
++	app: App;
++	manifest?: { id: string };
++	store?: { snapshot: StoreSnapshot };
++	settings?: Pick<InvestmentSettings, 'fundFolder' | 'stockFolder'>;
++}
++
++/**
++ * 供 Obsidian 官方 CLI `obsidian eval` 访问的插件公共接口。
++ * 调用形式：`app.plugins.plugins['bs-investment-tracker'].api.<method>(...)`
++ * 工具清单：`api.tools()`
++ */
++export interface InvestmentPublicApi {
++	tools(): InvestmentToolDescriptor[];
++	describeContract(): InvestmentContract;
++	validateNote(path?: string): Promise<NoteReport>;
++	listInvestmentNotes(kind?: 'fund' | 'stock' | ''): Promise<InvestmentNoteSummary[]>;
++	getPortfolio(): PortfolioReport;
++	planRecordImport(notePath: string, rows: ImportRowInput[]): Promise<ImportPlan>;
++	applyRecordImport(notePath: string, rows: ImportRowInput[]): Promise<ImportApplyResult>;
++	setStockPriceAlert(
++		notePath: string,
++		below: number | string | null,
++		reason?: string,
++	): Promise<PriceAlertUpdateResult>;
++	createInvestmentNote(
++		kind: 'fund' | 'stock',
++		code: string,
++		name?: string,
++		folderPath?: string,
++	): Promise<NoteCreateResult>;
++	writeHoldingRows(notePath: string, rows: HoldingRowInput[]): Promise<HoldingWriteResult>;
++	validateVaultNotes(): Promise<VaultValidationReport>;
++}
++
++function isFile(app: App, path: string): TFile | null {
++	const file = app.vault.getAbstractFileByPath(path);
++	return file instanceof TFile ? file : null;
++}
++
++/** 接受库内路径、省略 .md、[[双链]]、带 |别名 的写法；留空取当前激活笔记 */
++export function resolveVaultFile(app: App, raw?: string): TFile | null {
++	let p = (raw ?? '').trim();
++	if (p === '') return app.workspace.getActiveFile() ?? null;
++	if (p.startsWith('[[') && p.endsWith(']]')) p = p.slice(2, -2);
++	const bar = p.indexOf('|');
++	if (bar >= 0) p = p.slice(0, bar);
++	p = p.replace(/\\/g, '/').replace(/^\.?\//, '');
++	if (p === '') return null;
++	const candidates = p.endsWith('.md') ? [p] : [`${p}.md`, p];
++	for (const candidate of candidates) {
++		const file = isFile(app, candidate);
++		if (file) return file;
++	}
++	// 仅文件名/双链简写：按 basename 在全库匹配（Obsidian 同库笔记名唯一）
++	const base = p.endsWith('.md') ? p.slice(0, -3) : p;
++	if (!base.includes('/')) {
++		const byName = app.vault.getMarkdownFiles().find((f) => f.basename === base);
++		if (byName) return byName;
++	}
++	return null;
++}
++
++/** 写接口/必填路径接口：不允许空字符串回退到当前激活笔记 */
++function resolveExplicitVaultFile(app: App, raw: unknown): TFile | null {
++	if (typeof raw !== 'string' || raw.trim() === '') return null;
++	return resolveVaultFile(app, raw);
++}
++
++function frontmatterOf(app: App, file: TFile) {
++	return app.metadataCache.getFileCache(file)?.frontmatter ?? null;
++}
++
++function kindOf(app: App, file: TFile): 'fund' | 'stock' | 'unknown' {
++	const fm = frontmatterOf(app, file);
++	const fund = readFundNoteInfo(fm);
++	if (isFundNote(fund.code, fund.hasFundTag)) return 'fund';
++	const stock = readStockNoteInfo(fm);
++	if (isStockNote(stock.code, stock.hasStockTag)) return 'stock';
++	return 'unknown';
++}
++
++function notFoundReport(path: string, message: string): NoteReport {
++	return {
++		path,
++		kind: 'unknown',
++		identified: false,
++		code: null,
++		total: 0,
++		failed: 1,
++		warned: 0,
++		issues: [{ severity: 'FAIL', code: 'noteNotFound', message }],
++		blocks: [],
++	};
++}
++
++function cloneJson<T>(value: T): T {
++	return JSON.parse(JSON.stringify(value)) as T;
++}
++
++export function createPublicApi(host: InvestmentApiHost): InvestmentPublicApi {
++	const { app } = host;
++	const pluginId = host.manifest?.id ?? PLUGIN_ID;
++
++	const planForFile = async (notePath: string, rows: ImportRowInput[]): Promise<ImportPlan> => {
++		const file = resolveExplicitVaultFile(app, notePath);
++		if (!file) {
++			return failedImportPlan(notePath, 'unknown', {
++				code: 'NOTE_NOT_FOUND',
++				message: `找不到笔记：${notePath}`,
++			});
++		}
++		const kind = kindOf(app, file);
++		if (kind === 'unknown') {
++			return failedImportPlan(file.path, 'unknown', {
++				code: 'NOT_INVESTMENT_NOTE',
++				message: '笔记缺少基金/股票标识（fund_code + fund-investment 或 stock_code + stock-investment）',
++			});
++		}
++		const content = await app.vault.cachedRead(file);
++		return planRecordImportContent(file.path, content, kind, rows);
++	};
++
++	return {
++		tools: () => getToolCatalog(),
++		describeContract: () => buildContract(pluginId, host.settings),
++		validateNote: async (path) => {
++			const raw = path ?? '';
++			const file = resolveVaultFile(app, raw);
++			if (!file) {
++				return notFoundReport(
++					raw,
++					raw.trim() === '' ? '未传入 path，且当前没有打开的笔记' : `找不到笔记：${raw}`,
++				);
++			}
++			const content = await app.vault.cachedRead(file);
++			return validateNoteContent(file.path, content, frontmatterOf(app, file));
++		},
++		listInvestmentNotes: async (kind) => {
++			const filterKind = kind != null && kind !== '' ? kind : null;
++			if (filterKind != null && filterKind !== 'fund' && filterKind !== 'stock') return [];
++			const funds: InvestmentNoteSummary[] = [];
++			const stocks: InvestmentNoteSummary[] = [];
++			const seenFund = new Set<string>();
++			const seenStock = new Set<string>();
++			for (const file of app.vault.getMarkdownFiles()) {
++				const fm = frontmatterOf(app, file);
++				const fund = readFundNoteInfo(fm);
++				const stock = readStockNoteInfo(fm);
++				let entryKind: 'fund' | 'stock' | null = null;
++				if (isFundNote(fund.code, fund.hasFundTag) && fund.code) entryKind = 'fund';
++				else if (isStockNote(stock.code, stock.hasStockTag) && stock.code) entryKind = 'stock';
++				if (!entryKind) continue;
++				if (filterKind != null && filterKind !== entryKind) continue;
++				const code = entryKind === 'fund' ? fund.code! : stock.code!;
++				const content = await app.vault.cachedRead(file);
++				const lang = entryKind === 'fund' ? RECORD_BLOCK_LANG : STOCK_RECORD_BLOCK_LANG;
++				const hasRecordBlock = findBlockRange(content.replace(/\r\n/g, '\n').split('\n'), lang) != null;
++				const hasHoldingBlock =
++					findBlockRange(content.replace(/\r\n/g, '\n').split('\n'), HOLDING_BLOCK_LANG) != null;
++				let shadowed: boolean;
++				if (entryKind === 'fund') {
++					shadowed = seenFund.has(code);
++					seenFund.add(code);
++				} else {
++					shadowed = seenStock.has(code);
++					seenStock.add(code);
++				}
++				const entry: InvestmentNoteSummary = {
++					kind: entryKind,
++					code,
++					name: firstHeading(content, code),
++					filePath: file.path,
++					hasRecordBlock,
++					hasHoldingBlock,
++					alertBelow: entryKind === 'stock' ? stock.alertBelow : null,
++					alertReason: entryKind === 'stock' ? stock.alertReason : '',
++					shadowed,
++				};
++				if (entryKind === 'fund') funds.push(entry);
++				else stocks.push(entry);
++			}
++			funds.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
++			stocks.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
++			return [...funds, ...stocks];
++		},
++		getPortfolio: () => {
++			const snapshot = host.store?.snapshot;
++			if (!snapshot) {
++				return {
++					change: 'unavailable',
++					tradingDay: false,
++					overview: {},
++					cards: [],
++					stocks: [],
++					pendingRecords: { total: 0, funds: [] },
++					failedFunds: [],
++					priceAlerts: { items: [], monitoredCount: 0, triggeredCount: 0, quoteFailedCount: 0 },
++					signals: [],
++					recentTrades: [],
++					error: '数据中枢尚未就绪',
++				};
++			}
++			return cloneJson({
++				change: snapshot.change,
++				tradingDay: snapshot.tradingDay,
++				overview: snapshot.overview,
++				cards: snapshot.cards,
++				stocks: snapshot.stocks,
++				pendingRecords: snapshot.pendingRecords,
++				failedFunds: snapshot.failedFunds,
++				priceAlerts: snapshot.priceAlerts,
++				signals: snapshot.signals,
++				recentTrades: snapshot.recentTrades,
++				...(snapshot.error ? { error: snapshot.error } : {}),
++			}) as unknown as PortfolioReport;
++		},
++		planRecordImport: (notePath, rows) => planForFile(notePath, rows),
++		applyRecordImport: async (notePath, rows) => {
++			const file = resolveExplicitVaultFile(app, notePath);
++			if (!file) {
++				const plan = failedImportPlan(notePath, 'unknown', {
++					code: 'NOTE_NOT_FOUND',
++					message: `找不到笔记：${notePath}`,
++				});
++				return { ok: false, written: 0, error: plan.error, plan };
++			}
++			const kind = kindOf(app, file);
++			if (kind === 'unknown') {
++				const plan = failedImportPlan(file.path, 'unknown', {
++					code: 'NOT_INVESTMENT_NOTE',
++					message: '笔记缺少基金/股票标识（fund_code + fund-investment 或 stock_code + stock-investment）',
++				});
++				return { ok: false, written: 0, error: plan.error, plan };
++			}
++			let captured: ImportPlan | null = null;
++			await app.vault.process(file, (content) => {
++				const fresh = planRecordImportContent(file.path, content, kind, rows);
++				captured = fresh;
++				if (fresh.error || fresh.conflicts.length > 0 || fresh.toAdd.length === 0) return content;
++				return applyImportPlanToContent(content, fresh);
++			});
++			const plan = captured ?? planRecordImportContent(file.path, await app.vault.cachedRead(file), kind, rows);
++			if (plan.error) {
++				return { ok: false, written: 0, error: plan.error, plan };
++			}
++			if (plan.conflicts.length > 0) {
++				const error = {
++					code: 'CONFLICTS_UNRESOLVED' as const,
++					message: `存在 ${plan.conflicts.length} 条同日同金额异类型冲突，需人工确认后再写入`,
++				};
++				return { ok: false, written: 0, error, plan };
++			}
++			return { ok: true, written: plan.toAdd.length, plan };
++		},
++		setStockPriceAlert: async (notePath, below, reason) => {
++			const file = resolveExplicitVaultFile(app, notePath);
++			if (!file) {
++				return {
++					ok: false,
++					filePath: notePath,
++					code: null,
++					alertBelow: null,
++					alertReason: '',
++					error: { code: 'NOTE_NOT_FOUND', message: `找不到笔记：${notePath}` },
++				};
++			}
++			const stock = readStockNoteInfo(frontmatterOf(app, file));
++			if (!isStockNote(stock.code, stock.hasStockTag) || !stock.code) {
++				return {
++					ok: false,
++					filePath: file.path,
++					code: null,
++					alertBelow: null,
++					alertReason: '',
++					error: {
++						code: 'NOT_STOCK_NOTE',
++						message: '目标笔记不是股票笔记（需要 stock_code 与非空 stock-investment 标签）',
++					},
++				};
++			}
++			const threshold = below === null ? null : parseAlertBelow(below);
++			if (below !== null && threshold == null) {
++				return {
++					ok: false,
++					filePath: file.path,
++					code: stock.code,
++					alertBelow: null,
++					alertReason: '',
++					error: {
++						code: 'INVALID_THRESHOLD',
++						message: '提醒阈值必须是有限正数；传 null 表示清除提醒',
++					},
++				};
++			}
++			const cleanReason = typeof reason === 'string' ? reason.trim() : '';
++			try {
++				await app.fileManager.processFrontMatter(file, (frontmatter) => {
++					applyPriceAlertFrontmatter(
++						frontmatter as Record<string, unknown>,
++						threshold,
++						cleanReason,
++					);
++				});
++			} catch (e) {
++				return {
++					ok: false,
++					filePath: file.path,
++					code: stock.code,
++					alertBelow: null,
++					alertReason: '',
++					error: { code: 'WRITE_FAILED', message: e instanceof Error ? e.message : String(e) },
++				};
++			}
++			return {
++				ok: true,
++				filePath: file.path,
++				code: stock.code,
++				alertBelow: threshold,
++				alertReason: threshold == null ? '' : cleanReason,
++			};
++		},
++		createInvestmentNote: (kind, code, name, folderPath) =>
++			createInvestmentNoteInVault(app, {
++				kind,
++				code,
++				name,
++				folderPath,
++				defaultFolder:
++					kind === 'fund' ? host.settings?.fundFolder : host.settings?.stockFolder,
++			}),
++		writeHoldingRows: async (notePath, rows) => {
++			const file = resolveExplicitVaultFile(app, notePath);
++			if (!file) {
++				return {
++					ok: false,
++					filePath: notePath,
++					rows: [],
++					count: 0,
++					error: { code: 'NOTE_NOT_FOUND', message: `找不到笔记：${notePath}` },
++				};
++			}
++			return writeHoldingRowsInVault(app, file.path, rows);
++		},
++		validateVaultNotes: () => runValidateVaultNotes(app),
++	};
++}
+diff --git a/src/api/tool-catalog.ts b/src/api/tool-catalog.ts
+new file mode 100644
+index 0000000..63233f4
+--- /dev/null
++++ b/src/api/tool-catalog.ts
+@@ -0,0 +1,258 @@
++import type { InvestmentToolDescriptor, InvestmentToolParameter } from './types';
++
++/** 插件 id（与 manifest.json 一致）；API 路径与 CLI 示例的唯一前缀来源。 */
++export const PLUGIN_ID = 'bs-investment-tracker';
++const API = `app.plugins.plugins['${PLUGIN_ID}'].api`;
++const cli = (expression: string): string => `obsidian eval "code=${expression}"`;
++const asyncCall = (expression: string): string => `(async () => await ${expression})()`;
++
++const ROWS_HINT =
++	'交易行对象数组，每项 {seq?, type, date, amount?, shares?, fee?, note?, status?}；' +
++	'type 可用中文别名（买入/卖出/分红 等），status 为截图原文状态列。';
++
++/**
++ * 插件对外能力的唯一清单。新增 public API 方法时同步追加一条，
++ * `target/review/cli-public-api/verify.mjs` 会断言清单与 api 上的方法一一对应。
++ * 带参工具的 `api` / `cli` 含 `{{param}}` 占位符，调用方按 `parameters` 替换。
++ */
++export const TOOL_CATALOG: readonly InvestmentToolDescriptor[] = [
++	{
++		name: 'tools',
++		description: '获取本插件所有可调用工具的名称、简介、API 路径、参数、返回值与 CLI 示例。',
++		api: `${API}.tools()`,
++		signature: 'tools(): InvestmentToolDescriptor[]',
++		parameters: [],
++		returns: 'InvestmentToolDescriptor[]，包含 tools 自身在内的完整工具清单（返回副本）。',
++		async: false,
++		cli: cli(`${API}.tools()`),
++	},
++	{
++		name: 'describeContract',
++		description:
++			'从插件真实常量导出笔记契约：基金/股票识别字段与标签、受管代码块与围栏属性、record 列与类型/别名、日期与 CSV 规则、fund-holding 列、价格提醒阈值规则与计算口径。',
++		api: `${API}.describeContract()`,
++		signature: 'describeContract(): InvestmentContract',
++		parameters: [],
++		returns: 'InvestmentContract 对象；与插件解析器/常量同源，替代 skill 里手抄的格式清单。',
++		async: false,
++		cli: cli(`${API}.describeContract()`),
++	},
++	{
++		name: 'validateNote',
++		description:
++			'唯一校验入口：校验一篇笔记的识别状态与全部 fund-record / stock-record / fund-holding 块，返回逐块 FAIL/WARN、机读码与行号；path 留空时校验当前激活笔记。',
++		api: `${API}.validateNote('{{path}}')`,
++		signature: 'validateNote(path?: string): Promise<NoteReport>',
++		parameters: [
++			{
++				name: 'path',
++				type: 'string',
++				required: false,
++				description:
++					'库内笔记路径，如 "investment/Invest/FundInvest/某基金.md" 或省略 .md（也接受 [[双链]]）；传空字符串表示当前激活笔记。',
++			},
++		],
++		returns:
++			'NoteReport：path/kind/identified/code/total/failed/warned/issues/blocks；不存在笔记时 issues[0].code 为 noteNotFound。',
++		async: true,
++		cli: cli(asyncCall(`${API}.validateNote('{{path}}')`)),
++	},
++	{
++		name: 'listInvestmentNotes',
++		description:
++			'列出库内全部基金/股票笔记（含代码、名称、路径、是否有记录块/持仓块、价格提醒配置与被首篇遮蔽标记），用于按代码或名称匹配笔记。',
++		api: `${API}.listInvestmentNotes('{{kind}}')`,
++		signature: "listInvestmentNotes(kind?: 'fund' | 'stock'): Promise<InvestmentNoteSummary[]>",
++		parameters: [
++			{
++				name: 'kind',
++				type: 'string',
++				required: false,
++				description: "'fund' 或 'stock'；省略或空字符串返回两类全部笔记。",
++			},
++		],
++		returns: 'InvestmentNoteSummary[]，基金在前、股票在后，组内按中文名称升序；重复代码的后续笔记 shadowed=true。',
++		async: true,
++		cli: cli(asyncCall(`${API}.listInvestmentNotes('{{kind}}')`)),
++	},
++	{
++		name: 'getPortfolio',
++		description:
++			'读取插件数据中枢当前快照：组合总览、基金卡片、股票卡片、待确认记录、加载失败基金、价格提醒、买卖信号与近 90 天操作；只读，不触发写盘或网络刷新。',
++		api: `${API}.getPortfolio()`,
++		signature: 'getPortfolio(): PortfolioReport',
++		parameters: [],
++		returns: 'PortfolioReport；含 overview/cards/stocks/pendingRecords/failedFunds/priceAlerts/signals/recentTrades/tradingDay 的 JSON 副本。',
++		async: false,
++		cli: cli(`${API}.getPortfolio()`),
++	},
++	{
++		name: 'planRecordImport',
++		description:
++			'只读导入规划：把截图提取的交易行按状态拦截、类型/日期/字段校验、去重与冲突、锚点分组算出 toAdd/skipped/blocked/conflicts/insertionGroups；不修改笔记。',
++		api: `${API}.planRecordImport('{{notePath}}', {{rows}})`,
++		signature: 'planRecordImport(notePath: string, rows: ImportRowInput[]): Promise<ImportPlan>',
++		parameters: [
++			{
++				name: 'notePath',
++				type: 'string',
++				required: true,
++				description: '目标基金/股票笔记的库内路径（可省略 .md，也接受 [[双链]]）。',
++			},
++			{
++				name: 'rows',
++				type: 'object',
++				required: true,
++				description: ROWS_HINT,
++			},
++		],
++		returns:
++			'ImportPlan：toAdd/skipped/blocked/conflicts/warnings/insertionGroups/summary；块缺失或未闭合时 error.code 为 NO_RECORD_BLOCK / BLOCK_NOT_CLOSED。',
++		async: true,
++		cli: cli(asyncCall(`${API}.planRecordImport('{{notePath}}', {{rows}})`)),
++	},
++	{
++		name: 'applyRecordImport',
++		description:
++			'写入记录块：先按与 planRecordImport 相同的规则重新规划，再把 toAdd 追加进第一个同类 record 块；只改块内行，保留围栏属性与块外内容，幂等；存在冲突时拒绝写入。',
++		api: `${API}.applyRecordImport('{{notePath}}', {{rows}})`,
++		signature: 'applyRecordImport(notePath: string, rows: ImportRowInput[]): Promise<ImportApplyResult>',
++		parameters: [
++			{
++				name: 'notePath',
++				type: 'string',
++				required: true,
++				description: '目标基金/股票笔记的库内路径（可省略 .md，也接受 [[双链]]）。',
++			},
++			{
++				name: 'rows',
++				type: 'object',
++				required: true,
++				description: ROWS_HINT,
++			},
++		],
++		returns:
++			'ImportApplyResult：{ok, written, error?, plan}；重复调用 written=0（幂等）；冲突时 ok=false、error.code=CONFLICTS_UNRESOLVED。',
++		async: true,
++		cli: cli(asyncCall(`${API}.applyRecordImport('{{notePath}}', {{rows}})`)),
++	},
++	{
++		name: 'setStockPriceAlert',
++		description:
++			'设置或清除股票笔记的价格下破提醒：只改该笔记 frontmatter 的 stock_alert_below / stock_alert_reason；below 传有限正数设置，传 null 清除。',
++		api: `${API}.setStockPriceAlert('{{notePath}}', {{below}}, '{{reason}}')`,
++		signature:
++			'setStockPriceAlert(notePath: string, below: number | null, reason?: string): Promise<PriceAlertUpdateResult>',
++		parameters: [
++			{
++				name: 'notePath',
++				type: 'string',
++				required: true,
++				description: '目标股票笔记的库内路径（可省略 .md，也接受 [[双链]]）。',
++			},
++			{
++				name: 'below',
++				type: 'number',
++				required: true,
++				description: '提醒阈值，必须是有限正数（现价严格小于该值触发）；传 null 表示清除提醒。',
++			},
++			{
++				name: 'reason',
++				type: 'string',
++				required: false,
++				description: '设定该价格的理由（可空；清除提醒时忽略）。',
++			},
++		],
++		returns:
++			'PriceAlertUpdateResult：{ok, filePath, code, alertBelow, alertReason, error?}；非股票笔记/阈值非法/笔记不存在/写失败时 ok=false 且 error.code 为 NOT_STOCK_NOTE / INVALID_THRESHOLD / NOTE_NOT_FOUND / WRITE_FAILED。',
++		async: true,
++		cli: cli(asyncCall(`${API}.setStockPriceAlert('{{notePath}}', {{below}}, '{{reason}}')`)),
++	},
++	{
++		name: 'createInvestmentNote',
++		description:
++			'新建基金/股票笔记：校验代码、拒绝同代码重复笔记、目录按 folderPath → 设置默认目录 → FOLDER_REQUIRED，目录必须已存在；正文由插件模板生成（正确 frontmatter、标签、一级标题与空记录块）。',
++		api: `${API}.createInvestmentNote('{{kind}}', '{{code}}', '{{name}}', '{{folderPath}}')`,
++		signature:
++			"createInvestmentNote(kind: 'fund' | 'stock', code: string, name?: string, folderPath?: string): Promise<NoteCreateResult>",
++		parameters: [
++			{
++				name: 'kind',
++				type: 'string',
++				required: true,
++				description: "'fund' 或 'stock'。",
++			},
++			{
++				name: 'code',
++				type: 'string',
++				required: true,
++				description: '基金为 1~6 位数字（自动补齐 6 位）；股票为 1~16 位字母/数字/点，如 600519 或 sh600519。',
++			},
++			{
++				name: 'name',
++				type: 'string',
++				required: false,
++				description: '笔记标题与文件名主体；省略或空则用 code。非法文件名字符会转空格。',
++			},
++			{
++				name: 'folderPath',
++				type: 'string',
++				required: false,
++				description: '库内目标目录（相对路径）；传 "/" 表示库根；省略时用插件设置里对应默认目录。目录必须已存在。',
++			},
++		],
++		returns:
++			'NoteCreateResult：{ok, kind, code, name, filePath, folder, error?}；错误码 INVALID_KIND / INVALID_CODE / FOLDER_REQUIRED / INVALID_FOLDER / FOLDER_NOT_FOUND / DUPLICATE_CODE（带 existingPath）/ WRITE_FAILED。',
++		async: true,
++		cli: cli(
++			asyncCall(`${API}.createInvestmentNote('{{kind}}', '{{code}}', '{{name}}', '{{folderPath}}')`),
++		),
++	},
++	{
++		name: 'writeHoldingRows',
++		description:
++			'整体替换基金笔记的 fund-holding 块（block 不存在时在文末追加）：代码取 6 位、自动去重校验、比例与当前持仓布尔化，按插件格式写入注释+表头+行；任一行非法则整批不写。',
++		api: `${API}.writeHoldingRows('{{notePath}}', {{rows}})`,
++		signature: 'writeHoldingRows(notePath: string, rows: HoldingRowInput[]): Promise<HoldingWriteResult>',
++		parameters: [
++			{
++				name: 'notePath',
++				type: 'string',
++				required: true,
++				description: '基金笔记的库内路径（可省略 .md，也接受 [[双链]]）。',
++			},
++			{
++				name: 'rows',
++				type: 'object',
++				required: true,
++				description:
++					'要保留的全部持仓行数组，每项 {code, name?, ratio?, active?}；' +
++					'code 取数字后 6 位；ratio 为占净值比（非负数字或留空）；active 默认 true，false 写入「否」仅存档。',
++			},
++		],
++		returns:
++			'HoldingWriteResult：{ok, filePath, rows, count, error?, rowErrors?}；错误码 NOTE_NOT_FOUND / NOT_FUND_NOTE / BLOCK_NOT_CLOSED / INVALID_ROWS（带 rowErrors）/ WRITE_FAILED。',
++		async: true,
++		cli: cli(asyncCall(`${API}.writeHoldingRows('{{notePath}}', {{rows}})`)),
++	},
++	{
++		name: 'validateVaultNotes',
++		description:
++			'全库校验所有基金/股票笔记：汇总 FAIL/WARN 总数与有问题的笔记报告，并列出重复代码（同代码多篇笔记，仅首篇参与统计）。',
++		api: `${API}.validateVaultNotes()`,
++		signature: 'validateVaultNotes(): Promise<VaultValidationReport>',
++		parameters: [],
++		returns:
++			'VaultValidationReport：{totalNotes, failedNotes, warnedNotes, failed, warned, duplicateCodes, notes}；notes 仅含存在 FAIL/WARN 的 NoteReport。',
++		async: true,
++		cli: cli(asyncCall(`${API}.validateVaultNotes()`)),
++	},
++];
++
++/** 返回清单副本，避免外部代码修改内部定义。 */
++export function getToolCatalog(): InvestmentToolDescriptor[] {
++	return TOOL_CATALOG.map((tool) => ({
++		...tool,
++		parameters: tool.parameters.map((parameter: InvestmentToolParameter) => ({ ...parameter })),
++	}));
++}
+diff --git a/src/api/types.ts b/src/api/types.ts
+new file mode 100644
+index 0000000..354e664
+--- /dev/null
++++ b/src/api/types.ts
+@@ -0,0 +1,155 @@
++/** 工具参数描述，供外部 Agent 自发现调用约定。 */
++export interface InvestmentToolParameter {
++	name: string;
++	type: 'string' | 'number' | 'boolean' | 'object';
++	required: boolean;
++	description: string;
++}
++
++/**
++ * 单个可调用能力的自描述信息。字段与 moyu-mode / content-extra-render 的 8 字段约定一致；
++ * 带参工具的 `api` / `cli` 用 `{{name}}` 占位，调用方按 `parameters` 替换。
++ */
++export interface InvestmentToolDescriptor {
++	name: string;
++	description: string;
++	api: string;
++	signature: string;
++	parameters: InvestmentToolParameter[];
++	returns: string;
++	async: boolean;
++	cli: string;
++}
++
++/** 由插件真实常量派生的笔记契约，替代 skill 中手抄的格式清单。 */
++export interface InvestmentContract {
++	pluginId: string;
++	noteIdentification: {
++		fund: { codeField: string; codeAliasField: string; tag: string; codeRule: string };
++		stock: { codeField: string; codeAliasField: string; tag: string; codeRule: string };
++		duplicateCodeRule: string;
++		blocks: { fundRecord: string; stockRecord: string; holding: string };
++	};
++	blockAttrs: { name: string; desc: string; appliesTo: string; matching: string }[];
++	record: {
++		columns: string[];
++		types: string[];
++		typeAliases: Record<string, string>;
++		dateRule: string;
++		commentRule: string;
++		csvRule: string;
++		missingRules: Record<string, string>;
++		multipleBlocksRule: string;
++		importPlannerRules: {
++			cancelledStatusKeywords: string[];
++			pendingStatusKeywords: string[];
++			duplicateKey: string;
++			order: string;
++		};
++	};
++	holding: {
++		columns: string[];
++		headerLine: string;
++		activeValues: string[];
++		rules: string[];
++	};
++	noteCreation: {
++		fundFolder: string;
++		stockFolder: string;
++		folderRule: string;
++		codeRule: string;
++		filenameRule: string;
++	};
++	priceAlert: {
++		belowField: string;
++		reasonField: string;
++		thresholdRule: string;
++		triggerRule: string;
++		oncePerDayRule: string;
++	};
++	calc: Record<string, string>;
++	rules: {
++		fundRecord: string;
++		stockRecord: string;
++		holding: string;
++		priceAlert: string;
++	};
++}
++
++export type IssueSeverity = 'FAIL' | 'WARN';
++
++export interface BlockIssue {
++	severity: IssueSeverity;
++	/** 稳定机读码，便于 Agent 分支处理。 */
++	code: string;
++	message: string;
++	/** 1 基行号（笔记内绝对行号）。 */
++	line?: number;
++	/** 补充定位信息，如 unparsed 行的原因。 */
++	detail?: string;
++}
++
++export interface BlockReport {
++	language: string;
++	info: string;
++	/** 围栏起始行（1 基）。 */
++	line: number;
++	ok: boolean;
++	issues: BlockIssue[];
++	recordCount?: number;
++	holdingRows?: number;
++}
++
++/** 单篇笔记的校验报告。 */
++export interface NoteReport {
++	path: string;
++	kind: 'fund' | 'stock' | 'unknown';
++	identified: boolean;
++	code: string | null;
++	total: number;
++	failed: number;
++	warned: number;
++	issues: BlockIssue[];
++	blocks: BlockReport[];
++}
++
++export interface InvestmentNoteSummary {
++	kind: 'fund' | 'stock';
++	code: string;
++	name: string;
++	filePath: string;
++	hasRecordBlock: boolean;
++	hasHoldingBlock: boolean;
++	alertBelow: number | null;
++	alertReason: string;
++	/** 同一代码已有更靠前的笔记时，该笔记被统计链路忽略。 */
++	shadowed: boolean;
++}
++
++export interface PriceAlertUpdateResult {
++	ok: boolean;
++	filePath: string;
++	code: string | null;
++	/** 写入成功后的阈值；清除提醒时为 null */
++	alertBelow: number | null;
++	/** 写入成功后的提醒理由；清除提醒或未写理由时为空串 */
++	alertReason: string;
++	error?: {
++		code: 'NOTE_NOT_FOUND' | 'NOT_STOCK_NOTE' | 'INVALID_THRESHOLD' | 'WRITE_FAILED';
++		message: string;
++	};
++}
++
++export interface PortfolioReport {
++	change: string;
++	tradingDay: boolean;
++	overview: Record<string, unknown>;
++	cards: Record<string, unknown>[];
++	stocks: Record<string, unknown>[];
++	pendingRecords: unknown;
++	failedFunds: Record<string, unknown>[];
++	priceAlerts: unknown;
++	signals: Record<string, unknown>[];
++	recentTrades: Record<string, unknown>[];
++	error?: string;
++}
+diff --git a/src/api/validation.ts b/src/api/validation.ts
+new file mode 100644
+index 0000000..3199e77
+--- /dev/null
++++ b/src/api/validation.ts
+@@ -0,0 +1,342 @@
++import type { App, FrontMatterCache } from 'obsidian';
++import { RECORD_BLOCK_LANG, STOCK_RECORD_BLOCK_LANG } from '../types';
++import { parse as parseCsv } from '../utils/csv';
++import { FUND_RECORD_ATTRS, isRecordFence, parseFenceAttrs } from '../utils/blockAttrs';
++import {
++	ALERT_BELOW_FIELD,
++	isFundNote,
++	isStockNote,
++	readFundNoteInfo,
++	readStockNoteInfo,
++} from '../utils/frontmatter';
++import {
++	HOLDING_ACTIVE_VALUES,
++	HOLDING_BLOCK_LANG,
++	normalizeHoldingCode,
++	parseHoldingSource,
++} from '../utils/holdingBlock';
++import { parseRecordSource } from '../utils/recordParser';
++import type { BlockIssue, BlockReport, IssueSeverity, NoteReport } from './types';
++
++const MANAGED_LANGS = [RECORD_BLOCK_LANG, STOCK_RECORD_BLOCK_LANG, HOLDING_BLOCK_LANG] as const;
++
++interface RawFence {
++	language: string;
++	info: string;
++	/** 1 基开围栏行 */
++	openLine: number;
++	closed: boolean;
++	innerLines: string[];
++}
++
++function scanFences(lines: string[]): RawFence[] {
++	const out: RawFence[] = [];
++	for (let i = 0; i < lines.length; i++) {
++		for (const language of MANAGED_LANGS) {
++			const info = isRecordFence(lines[i]!, language);
++			if (info == null) continue;
++			let close = -1;
++			for (let j = i + 1; j < lines.length; j++) {
++				if (lines[j]!.trim().startsWith('```')) {
++					close = j;
++					break;
++				}
++			}
++			if (close < 0) {
++				out.push({
++					language,
++					info,
++					openLine: i + 1,
++					closed: false,
++					innerLines: lines.slice(i + 1),
++				});
++				i = lines.length;
++			} else {
++				out.push({
++					language,
++					info,
++					openLine: i + 1,
++					closed: true,
++					innerLines: lines.slice(i + 1, close),
++				});
++				i = close;
++			}
++			break;
++		}
++	}
++	return out;
++}
++
++function issue(severity: IssueSeverity, code: string, message: string, line?: number, detail?: string): BlockIssue {
++	const out: BlockIssue = { severity, code, message };
++	if (line != null) out.line = line;
++	if (detail != null) out.detail = detail;
++	return out;
++}
++
++const LINE_REASON_TEXT: Record<string, string> = {
++	columns: '列数不足（至少需要类型与日期）',
++	type: '类型不在 buy / sell / dividend 中',
++	date: '日期非法（需合法 YYYY-MM-DD）',
++	layout: '列错位：日期不在第 2 列',
++};
++
++export interface VaultValidationReport {
++	/** 识别为基金/股票笔记的篇数 */
++	totalNotes: number;
++	/** 存在 FAIL 的笔记数 */
++	failedNotes: number;
++	/** 存在 WARN 的笔记数（含同时有 FAIL 的） */
++	warnedNotes: number;
++	/** FAIL / WARN 问题总数（按 issue 计数） */
++	failed: number;
++	warned: number;
++	/** 同一代码出现在多篇笔记：仅首篇参与统计，其余被遮蔽 */
++	duplicateCodes: { kind: 'fund' | 'stock'; code: string; paths: string[] }[];
++	/** 仅包含有 FAIL 或 WARN 的笔记报告（按路径升序） */
++	notes: NoteReport[];
++}
++
++/** 全库校验所有基金/股票笔记，并汇总重复代码（validateNote 单篇无法发现的跨笔记问题）。 */
++export async function validateVaultNotes(app: App): Promise<VaultValidationReport> {
++	const reports: NoteReport[] = [];
++	const fundPaths = new Map<string, string[]>();
++	const stockPaths = new Map<string, string[]>();
++
++	for (const file of app.vault.getMarkdownFiles()) {
++		const fm = app.metadataCache.getFileCache(file)?.frontmatter;
++		const fund = readFundNoteInfo(fm);
++		const stock = readStockNoteInfo(fm);
++		const kind: 'fund' | 'stock' | null = isFundNote(fund.code, fund.hasFundTag)
++			? 'fund'
++			: isStockNote(stock.code, stock.hasStockTag)
++				? 'stock'
++				: null;
++		if (!kind) continue;
++		const code = kind === 'fund' ? fund.code! : stock.code!;
++		const map = kind === 'fund' ? fundPaths : stockPaths;
++		const list = map.get(code);
++		if (list) list.push(file.path);
++		else map.set(code, [file.path]);
++		const content = await app.vault.cachedRead(file);
++		reports.push(validateNoteContent(file.path, content, fm));
++	}
++
++	const duplicateCodes: VaultValidationReport['duplicateCodes'] = [];
++	for (const [kind, map] of [
++		['fund', fundPaths],
++		['stock', stockPaths],
++	] as const) {
++		for (const [code, paths] of map) {
++			if (paths.length > 1) duplicateCodes.push({ kind, code, paths: [...paths].sort() });
++		}
++	}
++	duplicateCodes.sort((a, b) => a.kind.localeCompare(b.kind) || a.code.localeCompare(b.code));
++
++	const failed = reports.reduce((sum, r) => sum + r.failed, 0);
++	const warned = reports.reduce((sum, r) => sum + r.warned, 0);
++	const notes = reports
++		.filter((r) => r.failed > 0 || r.warned > 0)
++		.sort((a, b) => a.path.localeCompare(b.path));
++	return {
++		totalNotes: reports.length,
++		failedNotes: reports.filter((r) => r.failed > 0).length,
++		warnedNotes: reports.filter((r) => r.warned > 0).length,
++		failed,
++		warned,
++		duplicateCodes,
++		notes,
++	};
++}
++
++/** 校验单篇笔记内容：识别笔记类型并检查所有受管代码块；纯函数，便于离线验证。 */
++export function validateNoteContent(
++	path: string,
++	content: string,
++	frontmatter: FrontMatterCache | null | undefined,
++): NoteReport {
++	const fund = readFundNoteInfo(frontmatter);
++	const stock = readStockNoteInfo(frontmatter);
++	const kind: NoteReport['kind'] = isFundNote(fund.code, fund.hasFundTag)
++		? 'fund'
++		: isStockNote(stock.code, stock.hasStockTag)
++			? 'stock'
++			: 'unknown';
++	const identified = kind !== 'unknown';
++	const code = kind === 'fund' ? fund.code : kind === 'stock' ? stock.code : null;
++	const noteIssues: BlockIssue[] = [];
++	const blocks: BlockReport[] = [];
++
++	if (!identified) {
++		noteIssues.push(
++			issue(
++				'FAIL',
++				'noteNotInvestment',
++				'笔记缺少 fund_code + fund-investment 或 stock_code + stock-investment，不会被插件识别',
++			),
++		);
++	}
++	const fm = frontmatter;
++	const rawBelow: unknown = fm?.[ALERT_BELOW_FIELD];
++	const rawBelowText =
++		typeof rawBelow === 'string' || typeof rawBelow === 'number' ? String(rawBelow).trim() : '';
++	if (kind === 'stock' && rawBelowText !== '' && stock.alertBelow == null) {
++		noteIssues.push(
++			issue('WARN', 'alertThresholdInvalid', `${ALERT_BELOW_FIELD} 必须是有限正数，当前值无效，不会参与监控`),
++		);
++	}
++
++	const lines = content.replace(/\r\n/g, '\n').split('\n');
++	const fences = scanFences(lines);
++	const seenRecordLang = new Map<string, number>();
++
++	for (const fence of fences) {
++		const issues: BlockIssue[] = [];
++		const isRecord = fence.language === RECORD_BLOCK_LANG || fence.language === STOCK_RECORD_BLOCK_LANG;
++		const report: BlockReport = {
++			language: fence.language,
++			info: fence.info,
++			line: fence.openLine,
++			ok: true,
++			issues,
++		};
++
++		if (!fence.closed) {
++			issues.push(issue('FAIL', 'unclosedBlock', `${fence.language} 代码块缺少结束的 \`\`\``, fence.openLine));
++			report.ok = false;
++			blocks.push(report);
++			continue;
++		}
++
++		if (isRecord && kind !== 'unknown' && (kind === 'fund') !== (fence.language === RECORD_BLOCK_LANG)) {
++			issues.push(
++				issue(
++					'WARN',
++					'misplacedBlock',
++					`${kind === 'fund' ? '基金' : '股票'}笔记里出现了 ${fence.language} 块，插件不会把它当作本笔记的记录`,
++					fence.openLine,
++				),
++			);
++		}
++
++		if (fence.language === HOLDING_BLOCK_LANG && kind === 'stock') {
++			issues.push(
++				issue('WARN', 'misplacedBlock', '股票笔记里的 fund-holding 块不会被读取', fence.openLine),
++			);
++		}
++
++		if (isRecord) {
++			const order = (seenRecordLang.get(fence.language) ?? 0) + 1;
++			seenRecordLang.set(fence.language, order);
++			if (order > 1) {
++				issues.push(
++					issue(
++						'WARN',
++						'multiRecordBlock',
++						`同一笔记出现多个 ${fence.language} 块，写回只作用于第一个块`,
++						fence.openLine,
++					),
++				);
++			}
++			if (fence.language === RECORD_BLOCK_LANG) {
++				const attrs = parseFenceAttrs(fence.info, FUND_RECORD_ATTRS);
++				if (attrs.unknown.length > 0) {
++					issues.push(
++						issue(
++							'WARN',
++							'unknownBlockAttr',
++							`无法识别的围栏属性：${attrs.unknown.join('、')}；可用属性：${FUND_RECORD_ATTRS.map((a) => a.name).join('、')}`,
++							fence.openLine,
++						),
++					);
++				}
++			} else if (fence.info.trim() !== '') {
++				issues.push(
++					issue(
++						'WARN',
++						'attrNotSupported',
++						`${STOCK_RECORD_BLOCK_LANG} 不支持围栏属性：${fence.info}`,
++						fence.openLine,
++					),
++				);
++			}
++			const parsed = parseRecordSource(fence.innerLines.join('\n'));
++			report.recordCount = parsed.entries.length;
++			for (const bad of parsed.unparsed) {
++				const line = fence.openLine + 1 + bad.lineIdx;
++				issues.push(
++					issue(
++						'FAIL',
++						'recordLine',
++						`第 ${line} 行无法解析：${LINE_REASON_TEXT[bad.reason] ?? bad.reason}`,
++						line,
++						bad.reason,
++					),
++				);
++			}
++		} else {
++			const rows = parseHoldingSource(fence.innerLines.join('\n'));
++			report.holdingRows = rows.length;
++			const seenCodes = new Set<string>();
++			fence.innerLines.forEach((raw, idx) => {
++				const text = raw.trim();
++				if (text.length === 0 || text.startsWith('#')) return;
++				const line = fence.openLine + 1 + idx;
++				const cells = parseCsv(text).map((c) => c.trim());
++				const code = normalizeHoldingCode(cells[0] ?? '');
++				if (!code) {
++					// 首行中文表头是合法写法，不报；其它无法取到 6 位代码的行会被静默跳过
++					if (cells[0] === '编码') return;
++					issues.push(
++						issue(
++							'WARN',
++							'holdingRowSkipped',
++							`第 ${line} 行代码无法取到 6 位数字，插件会跳过该行`,
++							line,
++						),
++					);
++					return;
++				}
++				if (seenCodes.has(code)) {
++					issues.push(
++						issue('WARN', 'holdingDuplicateCode', `第 ${line} 行代码 ${code} 重复，只保留首行`, line),
++					);
++					return;
++				}
++				seenCodes.add(code);
++				if (cells.length >= 4) {
++					const active = (cells[3] ?? '').trim().toLowerCase();
++					const isActive = HOLDING_ACTIVE_VALUES.includes(active);
++					if (!isActive) {
++						issues.push(
++							issue(
++								'WARN',
++								'holdingInactive',
++								`第 ${line} 行第 4 列未写「是」，该行视为非当前持仓（仅存档）`,
++								line,
++							),
++						);
++					}
++				}
++			});
++		}
++
++		report.ok = !issues.some((i) => i.severity === 'FAIL');
++		blocks.push(report);
++	}
++
++	const allIssues = [...noteIssues, ...blocks.flatMap((b) => b.issues)];
++	const failed = allIssues.filter((i) => i.severity === 'FAIL').length;
++	const warned = allIssues.filter((i) => i.severity === 'WARN').length;
++	return {
++		path,
++		kind,
++		identified,
++		code,
++		total: blocks.length,
++		failed,
++		warned,
++		issues: noteIssues,
++		blocks,
++	};
++}
+diff --git a/src/services/holdingWrite.ts b/src/services/holdingWrite.ts
+new file mode 100644
+index 0000000..844261a
+--- /dev/null
++++ b/src/services/holdingWrite.ts
+@@ -0,0 +1,156 @@
++import { TFile, type App } from 'obsidian';
++import { isRecordFence } from '../utils/blockAttrs';
++import { isFundNote, readFundNoteInfo } from '../utils/frontmatter';
++import {
++	HOLDING_ACTIVE_VALUES,
++	HOLDING_BLOCK_LANG,
++	normalizeHoldingCode,
++	writeHoldingRows,
++	type FundHoldingRow,
++} from '../utils/holdingBlock';
++
++export interface HoldingRowInput {
++	code?: unknown;
++	name?: unknown;
++	ratio?: unknown;
++	active?: unknown;
++}
++
++export type HoldingWriteErrorCode =
++	| 'NOTE_NOT_FOUND'
++	| 'NOT_FUND_NOTE'
++	| 'BLOCK_NOT_CLOSED'
++	| 'INVALID_ROWS'
++	| 'WRITE_FAILED';
++
++export interface HoldingWriteResult {
++	ok: boolean;
++	filePath: string;
++	rows: FundHoldingRow[];
++	count: number;
++	error?: {
++		code: HoldingWriteErrorCode;
++		message: string;
++	};
++	rowErrors?: { index: number; code: string; message: string }[];
++}
++
++const INACTIVE_VALUES = ['n', 'no', 'false', '0', '否'];
++
++function scalarText(v: unknown): string {
++	return typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : '';
++}
++
++function parseRatio(raw: unknown): { ok: true; value: number | null } | { ok: false } {
++	if (raw == null) return { ok: true, value: null };
++	const text = scalarText(raw).trim();
++	if (text === '') return { ok: true, value: null };
++	const n = Number(text.replace(/[,，\s]/g, ''));
++	if (!Number.isFinite(n) || n < 0) return { ok: false };
++	return { ok: true, value: n };
++}
++
++function parseActive(raw: unknown): { ok: true; value: boolean } | { ok: false } {
++	if (raw == null || raw === '') return { ok: true, value: true };
++	if (typeof raw === 'boolean') return { ok: true, value: raw };
++	if (raw === 1) return { ok: true, value: true };
++	if (raw === 0) return { ok: true, value: false };
++	const text = scalarText(raw).trim().toLowerCase();
++	if (HOLDING_ACTIVE_VALUES.includes(text)) return { ok: true, value: true };
++	if (INACTIVE_VALUES.includes(text)) return { ok: true, value: false };
++	return { ok: false };
++}
++
++/**
++ * 用给定 rows 整体替换基金笔记的 fund-holding 块（无块则在文末追加）。
++ * 所有行先完整校验，任一行非法则整批拒绝、不写盘；写入走 `writeHoldingRows` 单入口。
++ */
++export async function writeHoldingRowsInVault(
++	app: App,
++	notePath: string,
++	rows: unknown,
++): Promise<HoldingWriteResult> {
++	const empty = (code: HoldingWriteErrorCode, message: string, filePath = notePath): HoldingWriteResult => ({
++		ok: false,
++		filePath,
++		rows: [],
++		count: 0,
++		error: { code, message },
++	});
++	const file = app.vault.getAbstractFileByPath(notePath);
++	if (!(file instanceof TFile)) {
++		return empty('NOTE_NOT_FOUND', `找不到笔记：${notePath}`);
++	}
++	const info = readFundNoteInfo(app.metadataCache.getFileCache(file)?.frontmatter);
++	if (!isFundNote(info.code, info.hasFundTag)) {
++		return empty('NOT_FUND_NOTE', '目标笔记不是基金笔记（需要 fund_code + fund-investment 标签）', file.path);
++	}
++	if (!Array.isArray(rows)) {
++		return empty('INVALID_ROWS', 'rows 必须是数组', file.path);
++	}
++	// 已有 fund-holding 开围栏却无闭围栏时拒绝写入，避免文末追加后结构错配
++	const existing = (await app.vault.cachedRead(file)).replace(/\r\n/g, '\n').split('\n');
++	const openLine = existing.findIndex((line) => isRecordFence(line, HOLDING_BLOCK_LANG) != null);
++	if (openLine >= 0) {
++		let closed = false;
++		for (let i = openLine + 1; i < existing.length; i++) {
++			if (existing[i]!.trim().startsWith('```')) {
++				closed = true;
++				break;
++			}
++		}
++		if (!closed) {
++			return empty('BLOCK_NOT_CLOSED', `${HOLDING_BLOCK_LANG} 代码块缺少结束的 \`\`\`，拒绝写入`, file.path);
++		}
++	}
++
++	const out: FundHoldingRow[] = [];
++	const rowErrors: { index: number; code: string; message: string }[] = [];
++	const seen = new Set<string>();
++	rows.forEach((raw, index) => {
++		const row = (raw && typeof raw === 'object' ? raw : {}) as HoldingRowInput;
++		const code = normalizeHoldingCode(scalarText(row.code).trim());
++		if (!code) {
++			rowErrors.push({ index, code: 'INVALID_CODE', message: '代码无法取到 6 位数字' });
++			return;
++		}
++		if (seen.has(code)) {
++			rowErrors.push({ index, code: 'DUPLICATE_CODE', message: `代码 ${code} 在 rows 中重复` });
++			return;
++		}
++		const ratio = parseRatio(row.ratio);
++		if (!ratio.ok) {
++			rowErrors.push({ index, code: 'INVALID_RATIO', message: '比例必须是大于等于 0 的数字或留空' });
++			return;
++		}
++		const active = parseActive(row.active);
++		if (!active.ok) {
++			rowErrors.push({ index, code: 'INVALID_ACTIVE', message: 'active 必须是布尔值，或 是/否 一类取值' });
++			return;
++		}
++		seen.add(code);
++		out.push({
++			code,
++			name: scalarText(row.name).trim(),
++			ratio: ratio.value,
++			active: active.value,
++		});
++	});
++	if (rowErrors.length > 0) {
++		return {
++			ok: false,
++			filePath: file.path,
++			rows: [],
++			count: 0,
++			error: { code: 'INVALID_ROWS', message: `有 ${rowErrors.length} 行不合法，整批未写入` },
++			rowErrors,
++		};
++	}
++
++	try {
++		await writeHoldingRows(app, file.path, out);
++	} catch (e) {
++		return empty('WRITE_FAILED', e instanceof Error ? e.message : String(e), file.path);
++	}
++	return { ok: true, filePath: file.path, rows: out, count: out.length };
++}
+diff --git a/src/services/noteCreation.ts b/src/services/noteCreation.ts
+new file mode 100644
+index 0000000..e332bc2
+--- /dev/null
++++ b/src/services/noteCreation.ts
+@@ -0,0 +1,267 @@
++import { TFolder, type App } from 'obsidian';
++import {
++	FUND_CODE_FIELD,
++	STOCK_CODE_FIELD,
++	STOCK_TAG,
++	TAG,
++	isFundNote,
++	isStockNote,
++	normalizeFundCode,
++	readFundNoteInfo,
++	readStockNoteInfo,
++} from '../utils/frontmatter';
++import {
++	FUND_RECORD_BLOCK_TEMPLATE,
++	STOCK_RECORD_BLOCK_TEMPLATE,
++} from '../utils/recordTemplate';
++
++export type NoteCreateErrorCode =
++	| 'INVALID_KIND'
++	| 'INVALID_CODE'
++	| 'INVALID_FOLDER'
++	| 'FOLDER_REQUIRED'
++	| 'FOLDER_NOT_FOUND'
++	| 'DUPLICATE_CODE'
++	| 'WRITE_FAILED';
++
++export interface NoteCreateResult {
++	ok: boolean;
++	kind: 'fund' | 'stock' | 'unknown';
++	code: string;
++	name: string;
++	/** 实际写入的笔记路径；失败时为空串 */
++	filePath: string;
++	/** 解析后的库内目录路径（根目录为 "/"）；失败时为空串 */
++	folder: string;
++	error?: { code: NoteCreateErrorCode; message: string; existingPath?: string };
++}
++
++/** 归一化库内目录：\ 转 /、去首尾与重复 / 与 .；含 .. 返回 null（拒绝越界） */
++export function normalizeVaultFolder(raw: string): string | null {
++	const parts = raw
++		.trim()
++		.replace(/\\/g, '/')
++		.split('/')
++		.filter((part) => part.length > 0 && part !== '.');
++	if (parts.some((part) => part === '..')) return null;
++	return parts.join('/');
++}
++
++/** 生成安全的笔记文件名主体（不含 .md）：非法字符转空格、压缩空白、去尾部 .md */
++export function safeNoteBase(name: string | undefined, fallbackCode: string): string {
++	const cleaned = (name ?? '')
++		.trim()
++		.replace(/\.md$/i, '')
++		.replace(/[\\/:*?"<>|\r\n]+/g, ' ')
++		.replace(/\s+/g, ' ')
++		.trim();
++	return cleaned || fallbackCode;
++}
++
++/** 新建笔记正文：frontmatter 标识 + 一级标题 + 空记录块模板（与右键「添加基金/股票」同源） */
++export function buildInvestmentNoteContent(
++	kind: 'fund' | 'stock',
++	code: string,
++	name: string,
++): string {
++	const heading = name.trim() || code;
++	if (kind === 'fund') {
++		return [
++			'---',
++			`${FUND_CODE_FIELD}: "${code}"`,
++			'tags:',
++			`  - ${TAG}`,
++			'---',
++			'',
++			`# ${heading}`,
++			'',
++			FUND_RECORD_BLOCK_TEMPLATE,
++			'',
++		].join('\n');
++	}
++	return [
++		'---',
++		`${STOCK_CODE_FIELD}: "${code}"`,
++		'tags:',
++		`  - ${STOCK_TAG}`,
++		'---',
++		'',
++		`# ${heading}`,
++		'',
++		STOCK_RECORD_BLOCK_TEMPLATE,
++		'',
++	].join('\n');
++}
++
++/** 校验并归一化新建笔记的代码：基金 1~6 位数字补齐 6 位；股票为无空白的字母数字点组合 */
++export function normalizeCreateCode(
++	kind: 'fund' | 'stock',
++	raw: string,
++): { ok: true; code: string } | { ok: false; message: string } {
++	const code = raw.trim();
++	if (kind === 'fund') {
++		if (!/^\d{1,6}$/.test(code)) {
++			return { ok: false, message: '基金代码须为 1~6 位数字（自动补齐前导 0 至 6 位）' };
++		}
++		return { ok: true, code: normalizeFundCode(code) };
++	}
++	if (code.length === 0 || code.length > 16 || !/^[A-Za-z0-9.]+$/.test(code)) {
++		return { ok: false, message: '股票代码须为 1~16 位字母/数字/点（如 600519 或 sh600519）' };
++	}
++	return { ok: true, code };
++}
++
++function existingNotePathByCode(app: App, kind: 'fund' | 'stock', code: string): string | null {
++	for (const file of app.vault.getMarkdownFiles()) {
++		const fm = app.metadataCache.getFileCache(file)?.frontmatter;
++		if (kind === 'fund') {
++			const info = readFundNoteInfo(fm);
++			if (isFundNote(info.code, info.hasFundTag) && info.code === code) return file.path;
++		} else {
++			const info = readStockNoteInfo(fm);
++			if (isStockNote(info.code, info.hasStockTag) && info.code === code) return file.path;
++		}
++	}
++	return null;
++}
++
++export interface CreateInvestmentNoteOptions {
++	kind: string;
++	code: string;
++	name?: string;
++	folderPath?: string;
++	/** 插件设置里的该类型默认目录；folderPath 优先 */
++	defaultFolder?: string;
++}
++
++/**
++ * 新建基金/股票笔记：校验代码与目录、拒绝重复代码、按插件模板生成正文。
++ * 目录优先级：显式 folderPath → 默认目录 → FOLDER_REQUIRED；目录必须已存在，不自动创建。
++ */
++export async function createInvestmentNoteInVault(
++	app: App,
++	options: CreateInvestmentNoteOptions,
++): Promise<NoteCreateResult> {
++	const kind = options.kind;
++	if (kind !== 'fund' && kind !== 'stock') {
++		return {
++			ok: false,
++			kind: 'unknown',
++			code: '',
++			name: '',
++			filePath: '',
++			folder: '',
++			error: { code: 'INVALID_KIND', message: "kind 必须是 'fund' 或 'stock'" },
++		};
++	}
++	const codeInput = typeof options.code === 'string' ? options.code : '';
++	const normalized = normalizeCreateCode(kind, codeInput);
++	if (!normalized.ok) {
++		return {
++			ok: false,
++			kind,
++			code: codeInput,
++			name: '',
++			filePath: '',
++			folder: '',
++			error: { code: 'INVALID_CODE', message: normalized.message },
++		};
++	}
++	const code = normalized.code;
++	const explicitFolder =
++		typeof options.folderPath === 'string' && options.folderPath.trim() !== ''
++			? options.folderPath
++			: null;
++	const fallbackFolder =
++		typeof options.defaultFolder === 'string' && options.defaultFolder.trim() !== ''
++			? options.defaultFolder
++			: null;
++	const rawFolder = explicitFolder ?? fallbackFolder;
++	if (rawFolder == null) {
++		return {
++			ok: false,
++			kind,
++			code,
++			name: '',
++			filePath: '',
++			folder: '',
++			error: {
++				code: 'FOLDER_REQUIRED',
++				message: '未传 folderPath，且插件设置里未配置该类型的默认目录',
++			},
++		};
++	}
++	const normalizedFolder = normalizeVaultFolder(rawFolder);
++	if (normalizedFolder == null) {
++		return {
++			ok: false,
++			kind,
++			code,
++			name: '',
++			filePath: '',
++			folder: '',
++			error: { code: 'INVALID_FOLDER', message: `非法目录路径：${rawFolder}（不允许 .. 越界）` },
++		};
++	}
++	const folder = normalizedFolder === '' ? app.vault.getRoot() : app.vault.getAbstractFileByPath(normalizedFolder);
++	if (!(folder instanceof TFolder)) {
++		return {
++			ok: false,
++			kind,
++			code,
++			name: '',
++			filePath: '',
++			folder: normalizedFolder,
++			error: { code: 'FOLDER_NOT_FOUND', message: `目录不存在：${normalizedFolder}（不会自动创建目录）` },
++		};
++	}
++
++	const duplicate = existingNotePathByCode(app, kind, code);
++	if (duplicate) {
++		return {
++			ok: false,
++			kind,
++			code,
++			name: '',
++			filePath: '',
++			folder: normalizedFolder,
++			error: {
++				code: 'DUPLICATE_CODE',
++				message: `已存在同代码的${kind === 'fund' ? '基金' : '股票'}笔记：${duplicate}`,
++				existingPath: duplicate,
++			},
++		};
++	}
++
++	const name = safeNoteBase(options.name, code);
++	const dir = folder.path === '/' || folder.path === '' ? '' : folder.path;
++	let fileName = `${name}.md`;
++	let i = 2;
++	while (app.vault.getAbstractFileByPath(dir ? `${dir}/${fileName}` : fileName)) {
++		fileName = `${name} ${i}.md`;
++		i++;
++	}
++	const filePath = dir ? `${dir}/${fileName}` : fileName;
++	const content = buildInvestmentNoteContent(kind, code, name);
++	try {
++		await app.vault.create(filePath, content);
++	} catch (e) {
++		return {
++			ok: false,
++			kind,
++			code,
++			name,
++			filePath: '',
++			folder: normalizedFolder === '' ? '/' : normalizedFolder,
++			error: { code: 'WRITE_FAILED', message: e instanceof Error ? e.message : String(e) },
++		};
++	}
++	return {
++		ok: true,
++		kind,
++		code,
++		name,
++		filePath,
++		folder: normalizedFolder === '' ? '/' : normalizedFolder,
++	};
++}
+diff --git a/src/services/recordImport.ts b/src/services/recordImport.ts
+new file mode 100644
+index 0000000..2dd7ed1
+--- /dev/null
++++ b/src/services/recordImport.ts
+@@ -0,0 +1,543 @@
++import { RECORD_BLOCK_LANG, STOCK_RECORD_BLOCK_LANG, type TxType } from '../types';
++import { isRecordFence } from '../utils/blockAttrs';
++import { normalizeRecordDate, todayStr } from '../utils/recordDate';
++import { parseRecordSource, RECORD_TYPES, serializeTransaction } from '../utils/recordParser';
++
++/** 截图/中文标签到记录类型的唯一映射（planRecordImport 与契约共用） */
++export const RECORD_TYPE_ALIASES: Record<string, TxType> = {
++	买入: 'buy',
++	申购: 'buy',
++	定投: 'buy',
++	加仓: 'buy',
++	认购: 'buy',
++	卖出: 'sell',
++	赎回: 'sell',
++	减仓: 'sell',
++	分红: 'dividend',
++	红利: 'dividend',
++	现金分红: 'dividend',
++};
++
++/** 成交状态被拦截的关键词（撤销/失败类，命中即不录） */
++export const CANCELLED_STATUS = [
++	'撤销',
++	'撤单',
++	'取消',
++	'已退款',
++	'退款',
++	'退回',
++	'失败',
++	'未成交',
++	'已拒绝',
++	'作废',
++] as const;
++
++/** 未确认状态关键词（可录但必须告警） */
++export const PENDING_STATUS = [
++	'进行中',
++	'交易中',
++	'在途',
++	'确认中',
++	'待确认',
++	'未确认',
++	'处理中',
++	'待处理',
++	'待支付',
++	'已受理',
++] as const;
++
++export interface ImportRowInput {
++	seq?: number;
++	type?: unknown;
++	date?: unknown;
++	amount?: unknown;
++	shares?: unknown;
++	fee?: unknown;
++	note?: unknown;
++	status?: unknown;
++}
++
++export interface PlannedImportRow {
++	seq: number;
++	date: string;
++	type: TxType;
++	amount: string;
++	shares: string;
++	fee: string;
++	note: string;
++	line: string;
++}
++
++export interface SkippedImportRow {
++	seq: number;
++	date: string;
++	type: string;
++	amount: string;
++	reason: 'DUPLICATE_EXISTING' | 'DUPLICATE_IN_INPUT';
++	matchedLineNo?: number;
++	matchedText?: string;
++	matchedSeq?: number;
++}
++
++export interface BlockedImportRow {
++	seq: number;
++	date: string;
++	type: string;
++	status: string;
++	amount: string;
++	code: string;
++	message: string;
++}
++
++export interface ConflictImportRow {
++	seq: number;
++	date: string;
++	type: string;
++	amount: string;
++	code: 'SAME_DAY_SAME_AMOUNT_DIFF_TYPE';
++	message: string;
++	existingLines: string[];
++}
++
++export interface ImportInsertionGroup {
++	position: 'after' | 'before';
++	/** 锚点行号（1 基，笔记绝对行号） */
++	anchorLine: number;
++	anchorText: string;
++	newLines: string[];
++}
++
++export interface ImportError {
++	code:
++		| 'NO_RECORD_BLOCK'
++		| 'BLOCK_NOT_CLOSED'
++		| 'NOT_INVESTMENT_NOTE'
++		| 'NOTE_NOT_FOUND'
++		| 'INVALID_ROWS'
++		| 'CONFLICTS_UNRESOLVED';
++	message: string;
++}
++
++export interface ImportPlan {
++	notePath: string;
++	kind: 'fund' | 'stock' | 'unknown';
++	blockFound: boolean;
++	error?: ImportError;
++	fenceOpenLine?: number;
++	fenceOpenText?: string;
++	fenceCloseLine?: number;
++	existingRecordCount: number;
++	toAdd: PlannedImportRow[];
++	skipped: SkippedImportRow[];
++	blocked: BlockedImportRow[];
++	conflicts: ConflictImportRow[];
++	warnings: string[];
++	insertionGroups: ImportInsertionGroup[];
++	summary: {
++		inputRows: number;
++		toAdd: number;
++		skippedDuplicate: number;
++		skippedInputDuplicate: number;
++		blocked: number;
++		conflicts: number;
++	};
++}
++
++export interface ImportApplyResult {
++	ok: boolean;
++	/** 实际写入的新增行数；拒绝写入或幂等重跑时为 0 */
++	written: number;
++	error?: ImportError;
++	plan: ImportPlan;
++}
++
++function emptySummary(inputRows = 0): ImportPlan['summary'] {
++	return {
++		inputRows,
++		toAdd: 0,
++		skippedDuplicate: 0,
++		skippedInputDuplicate: 0,
++		blocked: 0,
++		conflicts: 0,
++	};
++}
++
++function scalarText(v: unknown): string {
++	return typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : '';
++}
++
++function normalizeNumber(raw: unknown): number | null {
++	if (raw == null) return null;
++	const s = scalarText(raw).trim();
++	if (s === '') return null;
++	const cleaned = s.replace(/[,，¥￥\s\u00a0]/g, '');
++	if (cleaned === '') return null;
++	const n = Number(cleaned);
++	return Number.isFinite(n) ? n : null;
++}
++
++function fmtNumber(v: number | null): string {
++	if (v == null) return '';
++	if (v === 0) return '0';
++	const s = String(Math.round(v * 1e12) / 1e12);
++	return s.includes('.') ? s.replace(/\.?0+$/, '') : s;
++}
++
++function keyOf(date: string, amount: number | null, shares: number | null): string {
++	// 金额 0 与空等价（序列化也写成空），统一回落到份额主键，避免写入后幂等失效
++	const hasAmount = amount != null && amount !== 0;
++	return hasAmount
++		? JSON.stringify([date, 'amount', amount])
++		: JSON.stringify([date, 'shares', shares ?? 0]);
++}
++
++function statusCancelled(status: string): boolean {
++	return CANCELLED_STATUS.some((kw) => status.includes(kw));
++}
++
++function statusPending(status: string): boolean {
++	return PENDING_STATUS.some((kw) => status.includes(kw));
++}
++
++function langOf(kind: ImportPlan['kind']): string {
++	return kind === 'stock' ? STOCK_RECORD_BLOCK_LANG : RECORD_BLOCK_LANG;
++}
++
++/** 路径不存在或类型不识别时返回的统一错误计划 */
++export function failedImportPlan(
++	notePath: string,
++	kind: ImportPlan['kind'],
++	error: ImportError,
++): ImportPlan {
++	return {
++		notePath,
++		kind,
++		blockFound: false,
++		error,
++		existingRecordCount: 0,
++		toAdd: [],
++		skipped: [],
++		blocked: [],
++		conflicts: [],
++		warnings: [error.message],
++		insertionGroups: [],
++		summary: emptySummary(0),
++	};
++}
++
++/** 在整篇笔记中定位第一个指定语言 record 块；未找到闭围栏时 closed=false */
++function locateRecordBlock(
++	lines: string[],
++	lang: string,
++): { open: number; close: number | null } | null {
++	for (let i = 0; i < lines.length; i++) {
++		if (isRecordFence(lines[i]!, lang) == null) continue;
++		for (let j = i + 1; j < lines.length; j++) {
++			if (lines[j]!.trim().startsWith('```')) return { open: i, close: j };
++		}
++		return { open: i, close: null };
++	}
++	return null;
++}
++
++/**
++ * 只读导入规划：输入笔记原文、笔记类型与截图提取出的 rows，返回可追加行、跳过/拦截/冲突与插入锚点。
++ * 纯函数，不依赖 Obsidian；复用插件自身的 CSV、日期归一化、记录解析与行序列化。
++ * 顺序固定：状态拦截 → 类型/日期/字段校验 → 与既有记录去重/冲突 → 输入内去重。
++ */
++export function planRecordImportContent(
++	notePath: string,
++	content: string,
++	kind: ImportPlan['kind'],
++	rows: unknown,
++	options: { today?: string } = {},
++): ImportPlan {
++	const base: ImportPlan = {
++		notePath,
++		kind,
++		blockFound: false,
++		existingRecordCount: 0,
++		toAdd: [],
++		skipped: [],
++		blocked: [],
++		conflicts: [],
++		warnings: [],
++		insertionGroups: [],
++		summary: emptySummary(Array.isArray(rows) ? rows.length : 0),
++	};
++	if (!Array.isArray(rows)) {
++		return { ...base, error: { code: 'INVALID_ROWS', message: 'rows 必须是数组' } };
++	}
++	const today = options.today ?? todayStr();
++	const lang = langOf(kind);
++	const lines = content.replace(/\r\n/g, '\n').split('\n');
++	const located = locateRecordBlock(lines, lang);
++	if (!located) {
++		return {
++			...base,
++			warnings: [`NO_RECORD_BLOCK: 该笔记没有 ${lang} 代码块，无法规划写入`],
++			error: { code: 'NO_RECORD_BLOCK', message: `笔记中没有 ${lang} 代码块` },
++		};
++	}
++	if (located.close == null) {
++		return {
++			...base,
++			blockFound: true,
++			fenceOpenLine: located.open + 1,
++			fenceOpenText: lines[located.open]!,
++			warnings: [`BLOCK_NOT_CLOSED: ${lang} 代码块缺少结束的 \`\`\`，无法规划写入`],
++			error: { code: 'BLOCK_NOT_CLOSED', message: `${lang} 代码块未闭合` },
++		};
++	}
++
++	const inner = lines.slice(located.open + 1, located.close).join('\n');
++	const parsed = parseRecordSource(inner);
++	const existing = parsed.entries.map(({ tx, lineIdx }) => {
++		const lineNo = located.open + 2 + lineIdx;
++		return {
++			tx,
++			lineNo,
++			text: lines[lineNo - 1] ?? '',
++			key: keyOf(tx.date, tx.amount, tx.shares),
++		};
++	});
++
++	const byKey = new Map<string, typeof existing>();
++	for (const rec of existing) {
++		const list = byKey.get(rec.key);
++		if (list) list.push(rec);
++		else byKey.set(rec.key, [rec]);
++	}
++
++	const seenInInput = new Map<string, number>();
++	const planned: PlannedImportRow[] = [];
++	const skipped: SkippedImportRow[] = [];
++	const blocked: BlockedImportRow[] = [];
++	const conflicts: ConflictImportRow[] = [];
++	const warnings: string[] = [];
++
++	rows.forEach((raw, idx) => {
++		const row = (raw && typeof raw === 'object' ? raw : {}) as ImportRowInput;
++		const seq = typeof row.seq === 'number' && Number.isFinite(row.seq) ? row.seq : idx + 1;
++		const rawType = scalarText(row.type).trim().toLowerCase();
++		const mapped = RECORD_TYPE_ALIASES[rawType] ?? rawType;
++		const rawDate = scalarText(row.date).trim();
++		const date = normalizeRecordDate(rawDate);
++		const amountRaw = normalizeNumber(row.amount);
++		const sharesRaw = normalizeNumber(row.shares);
++		const amount = amountRaw === 0 ? null : amountRaw;
++		const shares = sharesRaw === 0 ? null : sharesRaw;
++		const fee = normalizeNumber(row.fee);
++		const note = scalarText(row.note).trim().replace(/[\r\n]+/g, ' ');
++		const status = scalarText(row.status).trim();
++		const displayDate = date ?? rawDate;
++		const displayAmount = fmtNumber(amount);
++
++		const blockWith = (code: string, message: string): void => {
++			blocked.push({
++				seq,
++				date: displayDate,
++				type: mapped,
++				status,
++				amount: displayAmount,
++				code,
++				message,
++			});
++		};
++
++		// 状态拦截必须先于所有校验与去重：撤销行不占主键、不遮蔽真实成交
++		if (status && statusCancelled(status)) {
++			blockWith('CANCELLED_STATUS', `状态「${status}」为撤销/失败，非有效成交，禁止入库`);
++			return;
++		}
++		if (!(RECORD_TYPES as readonly string[]).includes(mapped)) {
++			blockWith('BAD_TYPE', '交易类型无法映射为 buy/sell/dividend');
++			return;
++		}
++		if (!date) {
++			blockWith('BAD_DATE', '日期不是合法 YYYY-MM-DD');
++			return;
++		}
++		if (amount == null && shares == null) {
++			blockWith('EMPTY_VALUE', '金额与份额都为空');
++			return;
++		}
++		if (mapped === 'sell' && shares == null) {
++			blockWith('SELL_WITHOUT_SHARES', '卖出缺少份额，插件不会减少持仓（仅金额不足以入库）');
++			return;
++		}
++		if (mapped === 'buy' && amount == null) {
++			blockWith('BUY_WITHOUT_AMOUNT', '买入缺少金额');
++			return;
++		}
++		if (mapped === 'dividend' && amount == null) {
++			blockWith('DIVIDEND_WITHOUT_AMOUNT', '分红缺少金额');
++			return;
++		}
++		if (status && statusPending(status)) {
++			warnings.push(
++				`PENDING_STATUS: 状态「${status}」尚未确认，已按用户要求录入，需次日核对是否成交 seq=${seq} date=${date}`,
++			);
++		}
++		if (rawDate !== date) {
++			warnings.push(`NORMALIZED_DATE: seq=${seq} ${rawDate} → ${date}`);
++		}
++		if (date > today) {
++			warnings.push(`FUTURE_DATE: seq=${seq} date=${date} 晚于今天 ${today}，建议与用户核对`);
++		}
++
++		const key = keyOf(date, amount, shares);
++		const same = byKey.get(key);
++		if (same && same.length > 0) {
++			const sameType = same.find((r) => r.tx.type === mapped);
++			if (sameType) {
++				skipped.push({
++					seq,
++					date,
++					type: mapped,
++					amount: displayAmount,
++					reason: 'DUPLICATE_EXISTING',
++					matchedLineNo: sameType.lineNo,
++					matchedText: sameType.text,
++				});
++			} else {
++				conflicts.push({
++					seq,
++					date,
++					type: mapped,
++					amount: displayAmount,
++					code: 'SAME_DAY_SAME_AMOUNT_DIFF_TYPE',
++					message: '同日同金额已存在不同类型记录，需人工确认',
++					existingLines: same.map((r) => r.text),
++				});
++			}
++			return;
++		}
++		const seenSeq = seenInInput.get(key);
++		if (seenSeq != null) {
++			skipped.push({
++				seq,
++				date,
++				type: mapped,
++				amount: displayAmount,
++				reason: 'DUPLICATE_IN_INPUT',
++				matchedSeq: seenSeq,
++			});
++			return;
++		}
++		seenInInput.set(key, seq);
++
++		const line = serializeTransaction({
++			type: mapped as TxType,
++			date,
++			amount: amount ?? 0,
++			shares: shares ?? 0,
++			fee: fee ?? 0,
++			note,
++		});
++		planned.push({
++			seq,
++			date,
++			type: mapped as TxType,
++			amount: displayAmount,
++			shares: fmtNumber(shares),
++			fee: fmtNumber(fee),
++			note,
++			line,
++		});
++	});
++
++	planned.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
++	const groups = new Map<string, ImportInsertionGroup>();
++	const ensureGroup = (
++		position: ImportInsertionGroup['position'],
++		anchorLine: number,
++		anchorText: string,
++	): ImportInsertionGroup => {
++		const key = `${position}:${anchorLine}`;
++		let group = groups.get(key);
++		if (!group) {
++			group = { position, anchorLine, anchorText, newLines: [] };
++			groups.set(key, group);
++		}
++		return group;
++	};
++	for (const rec of planned) {
++		let anchor: (typeof existing)[number] | null = null;
++		for (const ex of existing) {
++			if (ex.tx.date <= rec.date) anchor = ex;
++			else break;
++		}
++		if (anchor) {
++			ensureGroup('after', anchor.lineNo, anchor.text).newLines.push(rec.line);
++			continue;
++		}
++		if (existing.length > 0) {
++			const first = existing[0]!;
++			ensureGroup('before', first.lineNo, first.text).newLines.push(rec.line);
++			continue;
++		}
++		// 块内没有既有记录：锚到块内最后一行非空内容（通常是注释行），而不是围栏行
++		let anchorIdx = located.open;
++		for (let k = located.close - 1; k > located.open; k--) {
++			if (lines[k]!.trim()) {
++				anchorIdx = k;
++				break;
++			}
++		}
++		ensureGroup('after', anchorIdx + 1, lines[anchorIdx] ?? '').newLines.push(rec.line);
++	}
++
++	const insertionGroups = [...groups.values()].sort(
++		(a, b) => a.anchorLine - b.anchorLine || a.position.localeCompare(b.position),
++	);
++	return {
++		...base,
++		blockFound: true,
++		fenceOpenLine: located.open + 1,
++		fenceOpenText: lines[located.open]!,
++		fenceCloseLine: located.close + 1,
++		existingRecordCount: existing.length,
++		toAdd: planned,
++		skipped,
++		blocked,
++		conflicts,
++		warnings,
++		insertionGroups,
++		summary: {
++			inputRows: rows.length,
++			toAdd: planned.length,
++			skippedDuplicate: skipped.filter((s) => s.reason === 'DUPLICATE_EXISTING').length,
++			skippedInputDuplicate: skipped.filter((s) => s.reason === 'DUPLICATE_IN_INPUT').length,
++			blocked: blocked.length,
++			conflicts: conflicts.length,
++		},
++	};
++}
++
++/**
++ * 把规划结果应用到笔记原文：只做行插入，不修改既有行、围栏行与块外内容。
++ * 新增记录之间按空行分隔，并保持与相邻非空行/围栏的间隔。
++ */
++export function applyImportPlanToContent(content: string, plan: ImportPlan): string {
++	if (plan.error || plan.insertionGroups.length === 0) return content;
++	// 保留原笔记换行风格：CRLF 笔记写回后块外仍是 CRLF
++	const eol = content.includes('\r\n') ? '\r\n' : '\n';
++	const lines = content.replace(/\r\n/g, '\n').split('\n');
++	const sorted = [...plan.insertionGroups].sort((a, b) => b.anchorLine - a.anchorLine);
++	for (const group of sorted) {
++		const index = group.position === 'after' ? group.anchorLine : group.anchorLine - 1;
++		const prev = index > 0 ? lines[index - 1] : undefined;
++		const next = index < lines.length ? lines[index] : undefined;
++		const block: string[] = [];
++		if (prev != null && prev.trim() !== '') block.push('');
++		group.newLines.forEach((line, i) => {
++			if (i > 0) block.push('');
++			block.push(line);
++		});
++		// 下一个非空且不是闭围栏时补空行，避免与后续记录粘连
++		if (next != null && next.trim() !== '' && !next.trim().startsWith('```')) block.push('');
++		lines.splice(index, 0, ...block);
++	}
++	return lines.join(eol);
++}
+diff --git a/target/review/cli-public-api/verify.mjs b/target/review/cli-public-api/verify.mjs
+new file mode 100644
+index 0000000..b0dce1c
+--- /dev/null
++++ b/target/review/cli-public-api/verify.mjs
+@@ -0,0 +1,974 @@
++// Comprehensive verification entry for the investment plugin public CLI API.
++// Usage: node target/review/cli-public-api/verify.mjs
++// First line is PASS|FAIL; full log goes to verify-full.log.
++import assert from 'node:assert/strict';
++import { execFileSync } from 'node:child_process';
++import fs from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { build } from 'esbuild';
++
++const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
++const logDir = path.dirname(fileURLToPath(import.meta.url));
++const lines = [];
++let failed = null;
++let checks = 0;
++const log = (text) => lines.push(text);
++const finish = () => {
++	const summary = failed ? `FAIL: ${failed}` : `PASS (${checks} checks)`;
++	fs.writeFileSync(path.join(logDir, 'verify-full.log'), `${summary}\n${lines.join('\n')}\n`, 'utf8');
++	console.log(summary);
++	for (const line of lines) console.log(line);
++	if (failed) process.exitCode = 1;
++};
++const check = async (name, fn = () => {}) => {
++	try {
++		await fn();
++		checks++;
++		log(`OK ${name}`);
++	} catch (e) {
++		failed = `${name}: ${e instanceof Error ? e.message : String(e)}`;
++		throw e;
++	}
++};
++
++const OBSIDIAN_STUB = `
++export class TFile {
++  constructor(path, extension = 'md') {
++    this.path = path;
++    this.extension = extension;
++    this.basename = path.split('/').pop().replace(/\\.[^.]+$/, '');
++  }
++}
++export class TAbstractFile {}
++export class TFolder {
++  constructor(path) { this.path = path; }
++}
++globalThis.__TFolder = TFolder;
++export class App {}
++export function requestUrl() { throw new Error('network disabled in verify'); }
++export class Notice {}
++export function setIcon() {}
++globalThis.__TFile = TFile;
++`;
++
++const FUND_NOTE_PATH = 'investment/Invest/FundInvest/测试基金.md';
++const STOCK_NOTE_PATH = 'investment/Invest/StockInvest/测试股票.md';
++
++function fence(lang, body) {
++	return ['```' + lang, ...body, '```'].join('\n');
++}
++
++const files = new Map();
++const frontmatter = new Map();
++let activePath = FUND_NOTE_PATH;
++
++function putNote(p, fm, parts) {
++	files.set(p, parts.join('\n'));
++	frontmatter.set(p, fm);
++}
++
++function makeApp() {
++	const TFile = globalThis.__TFile;
++	const TFolder = globalThis.__TFolder;
++	const folders = new Set([
++		'investment',
++		'investment/Invest',
++		'investment/Invest/FundInvest',
++		'investment/Invest/StockInvest',
++	]);
++	const getFile = (p) => (files.has(p) ? new TFile(p, p.split('.').pop() ?? 'md') : null);
++	return {
++		workspace: { getActiveFile: () => getFile(activePath) },
++		vault: {
++			getRoot: () => new TFolder(''),
++			getAbstractFileByPath: (p) => {
++				if (files.has(p)) return getFile(p);
++				if (folders.has(p)) return new TFolder(p);
++				return null;
++			},
++			getMarkdownFiles: () => [...files.keys()].filter((p) => p.endsWith('.md')).map(getFile),
++			cachedRead: async (file) => files.get(file.path),
++			create: async (p, content) => {
++				files.set(p, content);
++				const fm = {};
++				const block = content.match(/^---\n([\s\S]*?)\n---/);
++				if (block) {
++					const fund = block[1].match(/^fund_code:\s*"?([^"\n]+)"?$/m);
++					const stock = block[1].match(/^stock_code:\s*"?([^"\n]+)"?$/m);
++					const tag = block[1].match(/tags:\s*\n\s*-\s*(.+)$/m);
++					if (fund) fm.fund_code = fund[1].trim();
++					if (stock) fm.stock_code = stock[1].trim();
++					if (tag) fm.tags = [tag[1].trim()];
++				}
++				frontmatter.set(p, fm);
++				return getFile(p);
++			},
++			process: async (file, fn) => {
++				const next = fn(files.get(file.path));
++				files.set(file.path, next);
++			},
++		},
++		metadataCache: {
++			getFileCache: (file) => ({ frontmatter: frontmatter.get(file.path) }),
++		},
++		fileManager: {
++			processFrontMatter: async (file, fn) => {
++				const fm = frontmatter.get(file.path) ?? {};
++				fn(fm);
++				frontmatter.set(file.path, fm);
++			},
++		},
++	};
++}
++
++try {
++	const obsidianStub = {
++		name: 'obsidian-stub',
++		setup(b) {
++			b.onResolve({ filter: /^obsidian$/ }, () => ({ path: 'obsidian', namespace: 'stub' }));
++			b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: OBSIDIAN_STUB, loader: 'js' }));
++		},
++	};
++	const bundled = await build({
++		stdin: {
++			contents: `
++export { createPublicApi } from './src/api/public-api.ts';
++export { TOOL_CATALOG, getToolCatalog, PLUGIN_ID } from './src/api/tool-catalog.ts';
++export { validateNoteContent } from './src/api/validation.ts';
++export {
++  planRecordImportContent,
++  applyImportPlanToContent,
++  RECORD_TYPE_ALIASES,
++  CANCELLED_STATUS,
++  PENDING_STATUS,
++} from './src/services/recordImport.ts';
++export { TAG, STOCK_TAG, FUND_CODE_FIELD, STOCK_CODE_FIELD, ALERT_BELOW_FIELD, ALERT_REASON_FIELD } from './src/utils/frontmatter.ts';
++export { FUND_RECORD_ATTRS, ATTR_SKIP_TRADE_NOTIFY } from './src/utils/blockAttrs.ts';
++export { HOLDING_HEADER, HOLDING_ACTIVE_VALUES } from './src/utils/holdingBlock.ts';
++export { RECORD_TYPES } from './src/utils/recordParser.ts';
++export { RECORD_BLOCK_LANG, STOCK_RECORD_BLOCK_LANG } from './src/types.ts';
++`,
++			resolveDir: root,
++			sourcefile: 'probe-entry.ts',
++			loader: 'ts',
++		},
++		bundle: true,
++		format: 'esm',
++		platform: 'node',
++		write: false,
++		plugins: [obsidianStub],
++	});
++	const mod = await import(
++		`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`
++	);
++	const {
++		createPublicApi,
++		TOOL_CATALOG,
++		PLUGIN_ID,
++		validateNoteContent,
++		planRecordImportContent,
++		applyImportPlanToContent,
++		RECORD_TYPE_ALIASES,
++		CANCELLED_STATUS,
++		PENDING_STATUS,
++		TAG,
++		STOCK_TAG,
++		FUND_CODE_FIELD,
++		STOCK_CODE_FIELD,
++		ALERT_BELOW_FIELD,
++		ALERT_REASON_FIELD,
++		FUND_RECORD_ATTRS,
++		ATTR_SKIP_TRADE_NOTIFY,
++		HOLDING_HEADER,
++		HOLDING_ACTIVE_VALUES,
++		RECORD_TYPES,
++		RECORD_BLOCK_LANG,
++		STOCK_RECORD_BLOCK_LANG,
++	} = mod;
++
++	// ---------------------------------------------------------------- fixtures
++	const fundNoteContent = [
++		'---',
++		`${FUND_CODE_FIELD}: "020274"`,
++		'tags:',
++		`  - ${TAG}`,
++		'---',
++		'',
++		'# 测试基金',
++		'',
++		fence('fund-record skipTradeNotify', [
++			'# 每行一条：type,date,金额[,份额][,手续费][,备注]',
++			'buy,2026-11-05,100,50,,旧备注',
++			'',
++			'sell,2026-11-10,,20,,',
++		]),
++		'',
++		fence('fund-holding', ['# 手动持仓', '编码,名称,比例,当前持仓', '600487,亨通光电,8.2,是', '600522,中天科技']),
++		'',
++	].join('\n');
++	putNote(
++		FUND_NOTE_PATH,
++		{ fund_code: '020274', tags: ['fund-investment'] },
++		[fundNoteContent],
++	);
++	putNote(
++		'fund/dup/测试基金-副本.md',
++		{ fund_code: '20274', tags: ['fund-investment'] },
++		['---', '# 测试基金副本', fence(RECORD_BLOCK_LANG, ['buy,2026-11-05,100'])],
++	);
++	putNote(
++		STOCK_NOTE_PATH,
++		{ stock_code: '600519', tags: 'stock-investment', stock_alert_below: 12.5, stock_alert_reason: '跌破年线' },
++		['---', '# 贵州茅台', '', fence(STOCK_RECORD_BLOCK_LANG, ['buy,2026-07-02,1800,300,5.02', 'sell,2026-11-25,800,100']), ''],
++	);
++	putNote(
++		'stock/alert-bad.md',
++		{ stock_code: '000001', tags: ['stock-investment'], stock_alert_below: -1 },
++		['---', '# 无效提醒', ''],
++	);
++	putNote('notes/plain.md', { tags: ['misc'] }, ['# 普通笔记', '']);
++	activePath = FUND_NOTE_PATH;
++
++	const app = makeApp();
++	const host = {
++		app,
++		manifest: { id: PLUGIN_ID },
++		settings: {
++			fundFolder: 'investment/Invest/FundInvest',
++			stockFolder: 'investment/Invest/StockInvest',
++		},
++		store: {
++			snapshot: {
++				change: 'full',
++				tradingDay: true,
++				overview: { totalAssets: 1234.5, totalProfit: 12.3, fundCount: 1, stockCount: 1 },
++				cards: [{ code: '020274', name: '测试基金', holdAmount: 1000, holdShares: 10, signal: null, sparkline: [1, 2] }],
++				stocks: [{ code: '600519', name: '贵州茅台', holdAmount: 234.5, holdShares: 1 }],
++				pendingRecords: { total: 1, funds: [{ code: '020274', count: 1 }] },
++				failedFunds: [],
++				priceAlerts: { items: [{ code: '600519', below: 12.5, triggered: false }], monitoredCount: 1, triggeredCount: 0, quoteFailedCount: 0 },
++				signals: [{ code: '020274', type: 'buy' }],
++				recentTrades: [{ date: '2026-11-25', code: '600519', type: 'sell' }],
++			},
++		},
++	};
++	const api = createPublicApi(host);
++
++	// 1. tools() catalog parity & self-discovery contract.
++	await check('tools() 自发现清单完整且与 public API 方法一一对应', () => {
++		const tools = api.tools();
++		assert.equal(tools.length, TOOL_CATALOG.length);
++		const apiMethods = Object.keys(api).filter((key) => typeof api[key] === 'function');
++		assert.deepEqual(tools.map((t) => t.name).sort(), apiMethods.sort());
++		assert.deepEqual(
++			tools.map((t) => t.name),
++			[
++				'tools',
++				'describeContract',
++				'validateNote',
++				'listInvestmentNotes',
++				'getPortfolio',
++				'planRecordImport',
++				'applyRecordImport',
++				'setStockPriceAlert',
++				'createInvestmentNote',
++				'writeHoldingRows',
++				'validateVaultNotes',
++			],
++		);
++		for (const tool of tools) {
++			const fields = ['name', 'description', 'api', 'signature', 'parameters', 'returns', 'async', 'cli'];
++			assert.deepEqual(Object.keys(tool).sort(), fields.sort(), `${tool.name} 字段不符`);
++			assert.ok(tool.description.length > 0 && tool.returns.length > 0);
++			assert.ok(tool.api.includes(`app.plugins.plugins['bs-investment-tracker'].api.${tool.name}`));
++			assert.ok(tool.signature.startsWith(`${tool.name}(`));
++			assert.equal(typeof tool.async, 'boolean');
++			assert.ok(tool.cli.startsWith('obsidian eval "code='));
++			assert.doesNotMatch(tool.cli, /\$/, `${tool.name} CLI 含 PowerShell 会展开的 $`);
++			const placeholders = [...tool.api.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]);
++			const names = tool.parameters.map((p) => p.name);
++			assert.deepEqual(placeholders.sort(), names.sort(), `${tool.name} 占位符与参数列表不一致`);
++			assert.equal(tool.cli.includes('{{'), tool.api.includes('{{'));
++		}
++		const first = api.tools()[0];
++		first.parameters.push({ name: 'x', type: 'string', required: false, description: 'probe' });
++		assert.equal(api.tools()[0].parameters.length, first.parameters.length - 1, 'tools() 应返回副本');
++		log(`TOOLS: ${tools.map((t) => t.name).join(', ')}`);
++	});
++
++	// 2. Contract derived from real constants.
++	await check('describeContract() 与插件真实常量/解析器一致', () => {
++		const c = api.describeContract();
++		assert.equal(c.pluginId, 'bs-investment-tracker');
++		assert.equal(c.noteIdentification.fund.codeField, FUND_CODE_FIELD);
++		assert.equal(c.noteIdentification.fund.tag, TAG);
++		assert.equal(c.noteIdentification.stock.codeField, STOCK_CODE_FIELD);
++		assert.equal(c.noteIdentification.stock.tag, STOCK_TAG);
++		assert.equal(c.noteIdentification.blocks.fundRecord, RECORD_BLOCK_LANG);
++		assert.equal(c.noteIdentification.blocks.stockRecord, STOCK_RECORD_BLOCK_LANG);
++		assert.deepEqual(c.record.types, [...RECORD_TYPES]);
++		assert.deepEqual(c.record.typeAliases, RECORD_TYPE_ALIASES);
++		assert.deepEqual(c.record.importPlannerRules.cancelledStatusKeywords, [...CANCELLED_STATUS]);
++		assert.deepEqual(c.record.importPlannerRules.pendingStatusKeywords, [...PENDING_STATUS]);
++		assert.deepEqual(c.blockAttrs.map((a) => a.name), FUND_RECORD_ATTRS.map((a) => a.name));
++		assert.ok(c.blockAttrs.some((a) => a.name === ATTR_SKIP_TRADE_NOTIFY));
++		assert.equal(c.holding.headerLine, HOLDING_HEADER);
++		assert.deepEqual(c.holding.columns, HOLDING_HEADER.split(','));
++		assert.deepEqual(c.holding.activeValues, [...HOLDING_ACTIVE_VALUES]);
++		assert.equal(c.priceAlert.belowField, ALERT_BELOW_FIELD);
++		assert.equal(c.priceAlert.reasonField, ALERT_REASON_FIELD);
++		assert.equal(c.noteCreation.fundFolder, 'investment/Invest/FundInvest');
++		assert.equal(c.noteCreation.stockFolder, 'investment/Invest/StockInvest');
++		assert.ok(c.noteCreation.folderRule.length > 0 && c.noteCreation.codeRule.length > 0);
++		for (const key of ['pending', 'totalProfit', 'totalProfitRate', 'annualized', 'unpricedStocks', 'persistence']) {
++			assert.ok(c.calc[key]?.length > 0, `calc.${key} 缺失`);
++		}
++		// 日期口径与真实解析器一致：1 位月日归一化通过、/ 分隔判失败
++		const okReport = validateNoteContent(
++			'x.md',
++			fence(RECORD_BLOCK_LANG, ['buy,2026-7-8,100']),
++			{ fund_code: '020274', tags: [TAG] },
++		);
++		assert.equal(okReport.failed, 0);
++		assert.equal(okReport.blocks[0].recordCount, 1);
++		const badReport = validateNoteContent(
++			'x.md',
++			fence(RECORD_BLOCK_LANG, ['buy,2026/7/8,100']),
++			{ fund_code: '020274', tags: [TAG] },
++		);
++		assert.equal(badReport.failed, 1);
++		assert.equal(badReport.blocks[0].issues[0].code, 'recordLine');
++	});
++
++	// 3. validateNote across valid/broken notes.
++	await check('validateNote() 识别、逐块校验与机读码正确', async () => {
++		const good = await api.validateNote(FUND_NOTE_PATH.replace(/\.md$/, ''));
++		assert.equal(good.kind, 'fund');
++		assert.equal(good.identified, true);
++		assert.equal(good.code, '020274');
++		assert.equal(good.failed, 0);
++		assert.equal(good.warned, 0);
++		assert.equal(good.total, 2);
++		assert.equal(good.blocks[0].recordCount, 2);
++		assert.equal(good.blocks[1].holdingRows, 2);
++
++		const badPath = 'fund/bad.md';
++		const badContent = [
++			'---',
++			'# 坏基金',
++			fence('fund-record skipNotfiy', ['buy,2026/7/8,100', 'sell,2026-13-01,,10', 'buy,2026-11-05,1']),
++			'',
++			fence('fund-record', ['buy,2026-11-06,100']),
++			'',
++			fence('fund-holding', ['ABC,坏行', '600487,甲,1,', '600487,乙,2,是', '600522,丙,3,否']),
++			'',
++			'```fund-holding',
++			'600000,未闭合',
++		].join('\n');
++		putNote(badPath, { fund_code: '000001', tags: [TAG] }, [badContent]);
++		const bad = await api.validateNote(badPath);
++		assert.equal(bad.kind, 'fund');
++		assert.equal(bad.failed > 0, true);
++		const all = [...bad.issues, ...bad.blocks.flatMap((b) => b.issues)];
++		const codes = all.map((i) => i.code);
++		assert.ok(codes.includes('unknownBlockAttr'), '缺少 unknownBlockAttr');
++		assert.ok(codes.includes('multiRecordBlock'), '缺少 multiRecordBlock');
++		assert.ok(codes.includes('recordLine'), '缺少 recordLine');
++		assert.ok(codes.includes('unclosedBlock'), '缺少 unclosedBlock');
++		assert.ok(codes.includes('holdingRowSkipped'), '缺少 holdingRowSkipped');
++		assert.ok(codes.includes('holdingDuplicateCode'), '缺少 holdingDuplicateCode');
++		assert.ok(codes.includes('holdingInactive'), '缺少 holdingInactive');
++		const recordBlock = bad.blocks[0];
++		assert.equal(recordBlock.ok, false);
++		assert.equal(recordBlock.recordCount, 1, '坏日期行应被解析器丢弃');
++		// 行号：开围栏第 3 行，首条内容行第 4 行
++		const lineIssues = recordBlock.issues.filter((i) => i.code === 'recordLine').map((i) => i.line);
++		assert.deepEqual(lineIssues, [4, 5]);
++
++		const unknown = await api.validateNote('notes/plain.md');
++		assert.equal(unknown.kind, 'unknown');
++		assert.equal(unknown.identified, false);
++		assert.equal(unknown.issues[0].code, 'noteNotInvestment');
++
++		const stockBad = await api.validateNote('stock/alert-bad.md');
++		assert.equal(stockBad.kind, 'stock');
++		assert.ok(stockBad.issues.some((i) => i.code === 'alertThresholdInvalid'));
++
++		const missing = await api.validateNote('notes/nope.md');
++		assert.equal(missing.failed, 1);
++		assert.equal(missing.issues[0].code, 'noteNotFound');
++
++		// 双链写法 + 省略 .md
++		const viaWiki = await api.validateNote('[[测试基金|别名]]');
++		assert.equal(viaWiki.path, FUND_NOTE_PATH);
++		assert.equal(viaWiki.failed, 0);
++
++		// path 留空取当前激活笔记
++		const active = await api.validateNote();
++		assert.equal(active.path, FUND_NOTE_PATH);
++	});
++
++	// 4. listInvestmentNotes.
++	await check('listInvestmentNotes() 全库清单、过滤与重复代码遮蔽标记', async () => {
++		const all = await api.listInvestmentNotes();
++		assert.deepEqual(all.map((n) => [n.kind, n.code, n.filePath]), [
++			['fund', '020274', FUND_NOTE_PATH],
++			['fund', '020274', 'fund/dup/测试基金-副本.md'],
++			['fund', '000001', 'fund/bad.md'],
++			['stock', '600519', STOCK_NOTE_PATH],
++			['stock', '000001', 'stock/alert-bad.md'],
++		]);
++		const first = all[0];
++		assert.equal(first.name, '测试基金');
++		assert.equal(first.hasRecordBlock, true);
++		assert.equal(first.hasHoldingBlock, true);
++		assert.equal(first.shadowed, false);
++		assert.equal(all[1].shadowed, true);
++		const stock = all.find((n) => n.filePath === STOCK_NOTE_PATH);
++		assert.equal(stock.alertBelow, 12.5);
++		assert.equal(stock.alertReason, '跌破年线');
++		assert.equal(stock.name, '贵州茅台');
++		const onlyFund = await api.listInvestmentNotes('fund');
++		assert.ok(onlyFund.every((n) => n.kind === 'fund'));
++		assert.equal(onlyFund.length, 3);
++		const bogus = await api.listInvestmentNotes('bad');
++		assert.deepEqual(bogus, []);
++		assert.equal((await api.listInvestmentNotes('')).length, all.length, '空字符串应返回全部笔记');
++	});
++
++	// 5. getPortfolio.
++	await check('getPortfolio() 返回数据中枢快照副本且缺中枢时降级', () => {
++		const p = api.getPortfolio();
++		assert.equal(p.tradingDay, true);
++		assert.equal(p.overview.totalAssets, 1234.5);
++		assert.equal(p.cards.length, 1);
++		assert.equal(p.pendingRecords.total, 1);
++		assert.equal(p.priceAlerts.monitoredCount, 1);
++		assert.equal(p.signals[0].code, '020274');
++		p.cards[0].holdAmount = 99999;
++		assert.equal(api.getPortfolio().cards[0].holdAmount, 1000, '应为副本，不能改写内部快照');
++		const noStore = createPublicApi({ app }).getPortfolio();
++		assert.equal(noStore.change, 'unavailable');
++		assert.ok(noStore.error.length > 0);
++	});
++
++	// 6. planRecordImport rules + old plan_trades.py counterfactual.
++	const importRows = [
++		{ seq: 1, type: '买入', date: '2026-7-8', amount: '200', status: '已确认' },
++		{ seq: 2, type: 'buy', date: '2026-11-05', amount: '100', status: '已确认' },
++		{ seq: 3, type: 'sell', date: '2026-11-05', amount: '100', shares: '10' },
++		{ seq: 4, type: 'buy', date: '2026-11-06', amount: '300', status: '已撤销' },
++		{ seq: 5, type: 'buy', date: '2026-11-06', amount: '300', status: '交易进行中' },
++		{ seq: 6, type: 'sell', date: '2026-11-07', amount: '500' },
++		{ seq: 7, type: 'buy', date: '2099-01-01', amount: '1' },
++		{ seq: 8, type: '买入', date: '2026-11-08', amount: '1,000.50', note: '含,逗号' },
++		{ seq: 9, type: 'buy', date: '2026-11-08', amount: '1000.50' },
++		{ seq: 10, type: 'dividend', date: '2026-11-09', shares: '10' },
++		{ seq: 11, type: 'buy', date: '2026-11-10', amount: '2', status: '已成交' },
++	];
++	let plan;
++	await check('planRecordImport() 状态拦截/归一化/去重/冲突/锚点分组', async () => {
++		const before = files.get(FUND_NOTE_PATH);
++		plan = await api.planRecordImport(FUND_NOTE_PATH, importRows);
++		assert.equal(files.get(FUND_NOTE_PATH), before, '规划不得改文件');
++		assert.equal(plan.error, undefined);
++		assert.equal(plan.blockFound, true);
++		assert.equal(plan.existingRecordCount, 2);
++		// 1 归一化日期 + 换行写入；5 待确认可录；7 未来日期可录（告警）；8 逗号备注 CSV 引用；11 新增
++		assert.deepEqual(plan.toAdd.map((r) => r.seq), [1, 5, 8, 11, 7]);
++		const r1 = plan.toAdd.find((r) => r.seq === 1);
++		assert.equal(r1.date, '2026-07-08');
++		assert.equal(r1.line, 'buy,2026-07-08,200,,,');
++		const r8 = plan.toAdd.find((r) => r.seq === 8);
++		assert.equal(r8.line, 'buy,2026-11-08,1000.5,,,"含,逗号"');
++		assert.equal(r8.amount, '1000.5');
++		// 2 既有重复：命中买入 2026-11-05,100
++		const s2 = plan.skipped.find((r) => r.seq === 2);
++		assert.equal(s2?.reason, 'DUPLICATE_EXISTING');
++		assert.equal(s2?.matchedLineNo, 11);
++		// 3 同日同金额异类型冲突
++		const c3 = plan.conflicts.find((r) => r.seq === 3);
++		assert.equal(c3?.code, 'SAME_DAY_SAME_AMOUNT_DIFF_TYPE');
++		assert.equal(c3?.existingLines.length, 1);
++		// 4 撤销拦截优先于去重
++		assert.equal(plan.blocked.find((r) => r.seq === 4)?.code, 'CANCELLED_STATUS');
++		// 6 卖出缺份额
++		assert.equal(plan.blocked.find((r) => r.seq === 6)?.code, 'SELL_WITHOUT_SHARES');
++		// 9 输入内重复
++		assert.equal(plan.skipped.find((r) => r.seq === 9)?.reason, 'DUPLICATE_IN_INPUT');
++		assert.equal(plan.skipped.find((r) => r.seq === 9)?.matchedSeq, 8);
++		// 10 分红缺金额
++		assert.equal(plan.blocked.find((r) => r.seq === 10)?.code, 'DIVIDEND_WITHOUT_AMOUNT');
++		// 告警
++		const w = plan.warnings.join('\n');
++		assert.match(w, /PENDING_STATUS:.*交易进行中.*seq=5/);
++		assert.match(w, /NORMALIZED_DATE: seq=1 2026-7-8 → 2026-07-08/);
++		assert.match(w, /FUTURE_DATE: seq=7 date=2099-01-01/);
++		assert.equal(plan.warnings.some((x) => x.includes('seq=4')), false, '撤销行不应再出告警');
++		assert.deepEqual(plan.summary, {
++			inputRows: 11,
++			toAdd: 5,
++			skippedDuplicate: 1,
++			skippedInputDuplicate: 1,
++			blocked: 3,
++			conflicts: 1,
++		});
++		// 锚点：11-08/11-10 晚于最后出售 11-10? 11-10 同日 -> after 11-10；1（07-08）在 11-05 前 -> before 首行
++		const g1 = plan.insertionGroups.find((g) => g.position === 'before');
++		assert.ok(g1?.newLines.includes('buy,2026-07-08,200,,,'));
++		assert.ok(plan.insertionGroups.some((g) => g.newLines.some((l) => l.includes('"含,逗号"'))));
++		log(`PLAN: toAdd=${plan.summary.toAdd} skipped=${plan.skipped.length} blocked=${plan.blocked.length} conflicts=${plan.conflicts.length}`);
++	});
++
++	await check('反事实：旧 plan_trades.py 拒绝 2026-7-8 且吞掉备注逗号，新 planner 通过', () => {
++		const oldScript = path.resolve(root, '../../obsidian-note/.agent/skills/fund-trade-import/scripts/plan_trades.py');
++		assert.ok(fs.existsSync(oldScript), `找不到旧 plan_trades.py: ${oldScript}`);
++		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'inv-cli-verify-'));
++		const noteFile = path.join(tmp, 'note.md');
++		const rowsFile = path.join(tmp, 'rows.json');
++		fs.writeFileSync(
++			noteFile,
++			['```fund-record', '# note', 'buy,2026-11-05,100,50,,old', '```'].join('\n'),
++			'utf8',
++		);
++		const rows = [
++			{ seq: 1, type: '买入', date: '2026-7-8', amount: '200', status: '已确认', note: '' },
++			{ seq: 2, type: '买入', date: '2026-11-06', amount: '300', status: '已确认', note: '含,逗号' },
++		];
++		fs.writeFileSync(rowsFile, JSON.stringify({ rows }), 'utf8');
++		const oldOut = JSON.parse(execFileSync('python', [oldScript, '--note', noteFile, '--rows', rowsFile], { encoding: 'utf8' }));
++		// 旧实现 FAIL 点
++		const oldBlockedDate = oldOut.blocked.some((r) => r.date === '2026-7-8' && String(r.reason).startsWith('BAD_DATE'));
++		const oldLine = oldOut.to_add.find((r) => r.date === '2026-11-06')?.line;
++		assert.equal(oldBlockedDate, true, '旧脚本应拦截 2026-7-8');
++		assert.equal(oldLine, 'buy,2026-11-06,300,,,含 逗号', '旧脚本应把备注逗号替换为空格');
++		// 新实现 PASS 点
++		const newPlan = planRecordImportContent('note.md', fs.readFileSync(noteFile, 'utf8'), 'fund', rows);
++		assert.ok(newPlan.toAdd.some((r) => r.line === 'buy,2026-07-08,200,,,'));
++		assert.ok(newPlan.toAdd.some((r) => r.line === 'buy,2026-11-06,300,,,"含,逗号"'));
++		fs.rmSync(tmp, { recursive: true, force: true });
++		log(`COUNTERFACTUAL: old blocked=${oldOut.blocked.length} oldLine=${oldLine}; new toAdd=${newPlan.toAdd.length}`);
++	});
++
++	// 7. applyRecordImport writes only block inner, idempotent, refuses conflicts/unclosed/missing.
++	await check('applyRecordImport() 块内写入、保留围栏与块外内容、幂等', async () => {
++		const before = files.get(FUND_NOTE_PATH);
++		const rows = [
++			{ seq: 1, type: '买入', date: '2026-7-8', amount: '200' },
++			{ seq: 2, type: 'buy', date: '2026-11-06', amount: '300', status: '交易进行中' },
++			{ seq: 3, type: 'buy', date: '2026-11-06', amount: '300', status: '已撤销' },
++		];
++		const res = await api.applyRecordImport(FUND_NOTE_PATH, rows);
++		assert.equal(res.ok, true);
++		assert.equal(res.written, 2);
++		const after = files.get(FUND_NOTE_PATH);
++		assert.notEqual(after, before);
++		const expectedAfter = [
++			'---',
++			'fund_code: "020274"',
++			'tags:',
++			'  - fund-investment',
++			'---',
++			'',
++			'# 测试基金',
++			'',
++			fence('fund-record skipTradeNotify', [
++				'# 每行一条：type,date,金额[,份额][,手续费][,备注]',
++				'',
++				'buy,2026-07-08,200,,,',
++				'',
++				'buy,2026-11-05,100,50,,旧备注',
++				'',
++				'buy,2026-11-06,300,,,',
++				'',
++				'sell,2026-11-10,,20,,',
++			]),
++			'',
++			fence('fund-holding', ['# 手动持仓', '编码,名称,比例,当前持仓', '600487,亨通光电,8.2,是', '600522,中天科技']),
++			'',
++		].join('\n');
++		// 逐字等值：块外全文、围栏行属性、块内空行排版与既有行顺序全部受控
++		assert.equal(after, expectedAfter);
++		// 复用同一批 rows 再写：幂等（toAdd=0，written=0，文件不变）
++		const again = await api.applyRecordImport(FUND_NOTE_PATH, rows);
++		assert.equal(again.ok, true);
++		assert.equal(again.written, 0);
++		assert.equal(files.get(FUND_NOTE_PATH), after, '重复写入必须幂等');
++
++		// 冲突拒绝写入，文件不变
++		const conflictRows = [{ seq: 1, type: 'sell', date: '2026-07-08', amount: '200', shares: '1' }];
++		const conflictRes = await api.applyRecordImport(FUND_NOTE_PATH, conflictRows);
++		assert.equal(conflictRes.ok, false);
++		assert.equal(conflictRes.written, 0);
++		assert.equal(conflictRes.error?.code, 'CONFLICTS_UNRESOLVED');
++		assert.equal(files.get(FUND_NOTE_PATH), after);
++
++		// 股票笔记：走 stock-record 块
++		const stockBefore = files.get(STOCK_NOTE_PATH);
++		const stockRes = await api.applyRecordImport(STOCK_NOTE_PATH, [
++			{ seq: 1, type: 'dividend', date: '2026-12-01', amount: '120' },
++		]);
++		assert.equal(stockRes.ok, true);
++		assert.equal(stockRes.written, 1);
++		const stockAfter = files.get(STOCK_NOTE_PATH);
++		assert.ok(stockAfter.startsWith(stockBefore.slice(0, stockBefore.indexOf('```stock-record'))));
++		assert.ok(stockAfter.includes('dividend,2026-12-01,120,,,'));
++		// 写回的记录能被插件解析器重新读回，触发不了重复
++		const stockAgain = await api.planRecordImport(STOCK_NOTE_PATH, [
++			{ seq: 1, type: 'dividend', date: '2026-12-01', amount: '120' },
++		]);
++		assert.equal(stockAgain.toAdd.length, 0);
++		assert.equal(stockAgain.skipped[0].reason, 'DUPLICATE_EXISTING');
++	});
++
++	await check('plan/apply 对缺失块、未闭合块、非投资笔记与不存在笔记返回稳定错误码', async () => {
++		putNote('fund/no-block.md', { fund_code: '111111', tags: [TAG] }, ['# 无块']);
++		const noBlock = await api.planRecordImport('fund/no-block.md', [{ type: 'buy', date: '2026-11-01', amount: '1' }]);
++		assert.equal(noBlock.error?.code, 'NO_RECORD_BLOCK');
++		assert.equal(noBlock.toAdd.length, 0);
++
++		putNote('fund/unclosed.md', { fund_code: '222222', tags: [TAG] }, ['# 未闭合', '```fund-record', 'buy,2026-11-01,1']);
++		const unclosed = await api.planRecordImport('fund/unclosed.md', [{ type: 'buy', date: '2026-11-02', amount: '1' }]);
++		assert.equal(unclosed.error?.code, 'BLOCK_NOT_CLOSED');
++		const unclosedApply = await api.applyRecordImport('fund/unclosed.md', [{ type: 'buy', date: '2026-11-02', amount: '1' }]);
++		assert.equal(unclosedApply.ok, false);
++		assert.equal(unclosedApply.error?.code, 'BLOCK_NOT_CLOSED');
++
++		const notInv = await api.planRecordImport('notes/plain.md', []);
++		assert.equal(notInv.error?.code, 'NOT_INVESTMENT_NOTE');
++		const missing = await api.applyRecordImport('missing/note.md', []);
++		assert.equal(missing.ok, false);
++		assert.equal(missing.error?.code, 'NOTE_NOT_FOUND');
++		assert.equal(missing.written, 0);
++	});
++
++	await check('setStockPriceAlert() 设置/清除提醒、阈值校验与错误码', async () => {
++		const fmOf = () => frontmatter.get(STOCK_NOTE_PATH) ?? {};
++		const set = await api.setStockPriceAlert(STOCK_NOTE_PATH.replace(/\.md$/, ''), 13.25, ' 跌破平台 ');
++		assert.equal(set.ok, true);
++		assert.equal(set.filePath, STOCK_NOTE_PATH);
++		assert.equal(set.code, '600519');
++		assert.equal(set.alertBelow, 13.25);
++		assert.equal(set.alertReason, '跌破平台');
++		assert.equal(fmOf().stock_alert_below, 13.25);
++		assert.equal(fmOf().stock_alert_reason, '跌破平台');
++
++		// 空理由：删除 reason 字段但保留阈值
++		const noReason = await api.setStockPriceAlert(STOCK_NOTE_PATH, 10, '   ');
++		assert.equal(noReason.ok, true);
++		assert.equal(noReason.alertReason, '');
++		assert.equal(fmOf().stock_alert_below, 10);
++		assert.equal('stock_alert_reason' in fmOf(), false);
++
++		// 清除：两个字段都删除
++		const cleared = await api.setStockPriceAlert(STOCK_NOTE_PATH, null);
++		assert.equal(cleared.ok, true);
++		assert.equal(cleared.alertBelow, null);
++		assert.equal(cleared.alertReason, '');
++		assert.equal('stock_alert_below' in fmOf(), false);
++		assert.equal('stock_alert_reason' in fmOf(), false);
++
++		// 非法阈值：拒绝且不改 frontmatter
++		frontmatter.set(STOCK_NOTE_PATH, { ...fmOf(), stock_alert_below: 12.5 });
++		for (const bad of [0, -1, Number.NaN, 'abc', undefined]) {
++			const res = await api.setStockPriceAlert(STOCK_NOTE_PATH, bad, '不应写入');
++			assert.equal(res.ok, false, `阈值 ${String(bad)} 应被拒绝`);
++			assert.equal(res.error?.code, 'INVALID_THRESHOLD');
++			assert.equal(fmOf().stock_alert_below, 12.5);
++		}
++
++		// 非股票笔记、笔记不存在
++		const fundRes = await api.setStockPriceAlert(FUND_NOTE_PATH, 1);
++		assert.equal(fundRes.ok, false);
++		assert.equal(fundRes.error?.code, 'NOT_STOCK_NOTE');
++		const missingRes = await api.setStockPriceAlert('missing/note.md', 1);
++		assert.equal(missingRes.ok, false);
++		assert.equal(missingRes.error?.code, 'NOTE_NOT_FOUND');
++
++		// 写失败：processFrontMatter 抛错 -> WRITE_FAILED
++		const original = app.fileManager.processFrontMatter;
++		app.fileManager.processFrontMatter = async () => {
++			throw new Error('disk full');
++		};
++		try {
++			const failedRes = await api.setStockPriceAlert(STOCK_NOTE_PATH, 9.9, 'x');
++			assert.equal(failedRes.ok, false);
++			assert.equal(failedRes.error?.code, 'WRITE_FAILED');
++			assert.match(failedRes.error?.message ?? '', /disk full/);
++		} finally {
++			app.fileManager.processFrontMatter = original;
++		}
++	});
++
++	await check('createInvestmentNote() 目录解析、模板正文、重复代码与错误码', async () => {
++		const beforeCount = files.size;
++		const created = await api.createInvestmentNote('fund', '30123', '新基金:测试');
++		assert.equal(created.ok, true);
++		assert.equal(created.kind, 'fund');
++		assert.equal(created.code, '030123');
++		assert.equal(created.name, '新基金 测试');
++		assert.equal(created.folder, 'investment/Invest/FundInvest');
++		const createdPath = 'investment/Invest/FundInvest/新基金 测试.md';
++		assert.equal(created.filePath, createdPath);
++		assert.equal(files.size, beforeCount + 1);
++		const expectedFundNote = [
++			'---',
++			'fund_code: "030123"',
++			'tags:',
++			'  - fund-investment',
++			'---',
++			'',
++			'# 新基金 测试',
++			'',
++			'```fund-record',
++			'# 每行一条：type,date,金额[,份额][,手续费][,备注]',
++			'```',
++			'',
++		].join('\n');
++		assert.equal(files.get(createdPath), expectedFundNote, '新建基金笔记正文必须与插件模板逐字一致');
++
++		// 同代码重复建档被拒（stub 的 vault.create 已模拟 metadataCache 登记）
++		const dup = await api.createInvestmentNote('fund', '030123', '重复');
++		assert.equal(dup.ok, false);
++		assert.equal(dup.error?.code, 'DUPLICATE_CODE');
++		assert.equal(dup.error?.existingPath, createdPath);
++
++		// 显式 folderPath 覆盖默认目录；名称为空回退 code
++		const stock = await api.createInvestmentNote('stock', 'sh600036', '招商银行', 'investment');
++		assert.equal(stock.ok, true);
++		assert.equal(stock.filePath, 'investment/招商银行.md');
++		assert.ok(files.get(stock.filePath).includes('stock_code: "sh600036"'));
++		assert.ok(files.get(stock.filePath).includes('  - stock-investment'));
++		assert.ok(files.get(stock.filePath).includes('```stock-record'));
++		const fallback = await api.createInvestmentNote('stock', '000002');
++		assert.equal(fallback.ok, true);
++		assert.equal(fallback.filePath, 'investment/Invest/StockInvest/000002.md');
++
++		// 同代码不同 kind 不冲突（fund 与 stock 各自去重）
++		const badKind = await api.createInvestmentNote('bond', '123');
++		assert.equal(badKind.ok, false);
++		assert.equal(badKind.error?.code, 'INVALID_KIND');
++		const badFundCode = await api.createInvestmentNote('fund', 'abc');
++		assert.equal(badFundCode.error?.code, 'INVALID_CODE');
++		const longFund = await api.createInvestmentNote('fund', '1234567');
++		assert.equal(longFund.error?.code, 'INVALID_CODE');
++		const badStock = await api.createInvestmentNote('stock', 'sh 600036');
++		assert.equal(badStock.error?.code, 'INVALID_CODE');
++		const missingFolder = await api.createInvestmentNote('fund', '999999', 'X', 'investments/不存在');
++		assert.equal(missingFolder.ok, false);
++		assert.equal(missingFolder.error?.code, 'FOLDER_NOT_FOUND');
++		const escapeFolder = await api.createInvestmentNote('fund', '999999', 'X', '../outside');
++		assert.equal(escapeFolder.error?.code, 'INVALID_FOLDER');
++		const noDefault = await createPublicApi({ app }).createInvestmentNote('fund', '999999', 'X');
++		assert.equal(noDefault.error?.code, 'FOLDER_REQUIRED');
++		// 根目录显式 "/" 允许
++		const atRoot = await api.createInvestmentNote('fund', '888888', '根目录基金', '/');
++		assert.equal(atRoot.ok, true);
++		assert.equal(atRoot.filePath, '根目录基金.md');
++		assert.equal(atRoot.folder, '/');
++	});
++
++	await check('writeHoldingRows() 整块替换格式、校验原子性与非基金拒绝', async () => {
++		const holdingPath = 'fund/holding.md';
++		const holdingBefore = [
++			'---',
++			'fund_code: "123456"',
++			'tags:',
++			'  - fund-investment',
++			'---',
++			'',
++			'# 持仓测试',
++			'',
++			fence('fund-holding', ['600000,旧行,1,是']),
++			'',
++			'尾部正文',
++		].join('\n');
++		putNote(holdingPath, { fund_code: '123456', tags: [TAG] }, [holdingBefore]);
++		const res = await api.writeHoldingRows(holdingPath.replace(/\.md$/, ''), [
++			{ code: '600487', name: '亨通光电', ratio: '8.2', active: true },
++			{ code: 'sh600522', name: '中天科技' },
++			{ code: '600030', name: '中信证券', ratio: 5, active: false },
++		]);
++		assert.equal(res.ok, true);
++		assert.equal(res.count, 3);
++		assert.deepEqual(res.rows, [
++			{ code: '600487', name: '亨通光电', ratio: 8.2, active: true },
++			{ code: '600522', name: '中天科技', ratio: null, active: true },
++			{ code: '600030', name: '中信证券', ratio: 5, active: false },
++		]);
++		const expectedHolding = [
++			'---',
++			'fund_code: "123456"',
++			'tags:',
++			'  - fund-investment',
++			'---',
++			'',
++			'# 持仓测试',
++			'',
++			fence('fund-holding', [
++				'# 手动补充持仓（CSV，每行：编码,名称,比例,当前持仓；当前持仓填「是」才参与估值图表）',
++				'编码,名称,比例,当前持仓',
++				'600487,亨通光电,8.2,是',
++				'600522,中天科技,,是',
++				'600030,中信证券,5,否',
++			]),
++			'',
++			'尾部正文',
++		].join('\n');
++		assert.equal(files.get(holdingPath), expectedHolding, '替换块时块外内容与写入格式必须精确');
++
++		// 任一行非法：整批拒绝、文件不变、返回 rowErrors
++		const bad = await api.writeHoldingRows(holdingPath, [
++			{ code: '600487', name: 'A' },
++			{ code: '600487', name: 'B' },
++			{ code: 'ABC' },
++			{ code: '600519', ratio: -1 },
++			{ code: '600519', active: 'maybe' },
++			{ code: '600519', ratio: 1 },
++		]);
++		assert.equal(bad.ok, false);
++		assert.equal(bad.error?.code, 'INVALID_ROWS');
++		assert.deepEqual(bad.rowErrors.map((e) => e.code), [
++			'DUPLICATE_CODE',
++			'INVALID_CODE',
++			'INVALID_RATIO',
++			'INVALID_ACTIVE',
++		]);
++		assert.equal(files.get(holdingPath), expectedHolding, '非法输入不得改动文件');
++
++		// 非基金笔记、找不到笔记
++		const notFund = await api.writeHoldingRows(STOCK_NOTE_PATH, [{ code: '600487', name: 'X' }]);
++		assert.equal(notFund.error?.code, 'NOT_FUND_NOTE');
++		const missing = await api.writeHoldingRows('fund/none.md', []);
++		assert.equal(missing.error?.code, 'NOTE_NOT_FOUND');
++
++		// 无 fund-holding 块：在文末追加（不改既有记录块）
++		const noHoldingPath = 'fund/no-holding.md';
++		const noHoldingBefore = [
++			'---',
++			'fund_code: "654321"',
++			'tags:',
++			'  - fund-investment',
++			'---',
++			'',
++			'# 无持仓块',
++			'',
++			fence('fund-record', ['buy,2026-11-01,100']),
++			'',
++		].join('\n');
++		putNote(noHoldingPath, { fund_code: '654321', tags: [TAG] }, [noHoldingBefore]);
++		const appended = await api.writeHoldingRows(noHoldingPath, [{ code: '600000', name: '浦发银行' }]);
++		assert.equal(appended.ok, true);
++		const afterNoHolding = files.get(noHoldingPath);
++		assert.ok(afterNoHolding.startsWith(noHoldingBefore));
++		assert.ok(afterNoHolding.includes('```fund-holding'));
++		assert.ok(afterNoHolding.includes('600000,浦发银行,,是'));
++
++		// CRLF 笔记写回后仍为 CRLF，块外换行风格不丢
++		const crlfHoldingPath = 'fund/holding-crlf.md';
++		const crlfHolding = [
++			'---',
++			'fund_code: "111222"',
++			'tags:',
++			'  - fund-investment',
++			'---',
++			'',
++			'# 持仓换行',
++			'',
++			'```fund-holding',
++			'600000,旧行,1,是',
++			'```',
++			'',
++		].join('\r\n');
++		putNote(crlfHoldingPath, { fund_code: '111222', tags: [TAG] }, [crlfHolding]);
++		const crlfRes = await api.writeHoldingRows(crlfHoldingPath, [{ code: '600001', name: '邯郸钢铁' }]);
++		assert.equal(crlfRes.ok, true);
++		const crlfOut = files.get(crlfHoldingPath);
++		assert.ok(crlfOut.includes('600001,邯郸钢铁,,是'));
++		assert.equal(crlfOut.replace(/\r\n/g, '').includes('\n'), false, 'CRLF 笔记不应混入 LF');
++
++		// 未闭合的 fund-holding 块必须拒绝写入（不能在文末追加造成结构错配）
++		const unclosedHoldingPath = 'fund/holding-unclosed.md';
++		const unclosedHolding = [
++			'---',
++			'fund_code: "222333"',
++			'tags:',
++			'  - fund-investment',
++			'---',
++			'',
++			'# 未闭合持仓',
++			'',
++			'```fund-holding',
++			'600000,旧行',
++		].join('\n');
++		putNote(unclosedHoldingPath, { fund_code: '222333', tags: [TAG] }, [unclosedHolding]);
++		const unclosedRes = await api.writeHoldingRows(unclosedHoldingPath, [{ code: '600001', name: 'X' }]);
++		assert.equal(unclosedRes.ok, false);
++		assert.equal(unclosedRes.error?.code, 'BLOCK_NOT_CLOSED');
++		assert.equal(files.get(unclosedHoldingPath), unclosedHolding);
++
++		// 必填路径传空字符串不得回退到当前激活笔记
++		const emptyPath = await api.writeHoldingRows('', [{ code: '600001', name: 'X' }]);
++		assert.equal(emptyPath.ok, false);
++		assert.equal(emptyPath.error?.code, 'NOTE_NOT_FOUND');
++	});
++
++	await check('validateVaultNotes() 全库汇总、重复代码与问题笔记列表', async () => {
++		const vr = await api.validateVaultNotes();
++		assert.ok(vr.totalNotes >= 8);
++		assert.ok(vr.failed > 0 && vr.failedNotes > 0);
++		assert.ok(vr.warned > 0 && vr.warnedNotes > 0);
++		assert.deepEqual(
++			vr.notes.map((n) => n.path),
++			[...vr.notes.map((n) => n.path)].sort(),
++		);
++		assert.ok(vr.notes.some((n) => n.path === 'fund/bad.md' && n.failed > 0));
++		assert.ok(vr.notes.some((n) => n.path === 'stock/alert-bad.md' && n.warned > 0));
++		assert.equal(vr.notes.some((n) => n.path === FUND_NOTE_PATH), false, '干净笔记不应出现在问题列表');
++		const dup = vr.duplicateCodes.find((d) => d.kind === 'fund' && d.code === '020274');
++		assert.deepEqual(dup?.paths, [FUND_NOTE_PATH, 'fund/dup/测试基金-副本.md'].sort());
++		assert.equal(vr.duplicateCodes.some((d) => d.code === '030123'), false, '新建唯一代码不应报重复');
++		assert.equal(vr.failed, vr.notes.reduce((s, n) => s + n.failed, 0));
++		assert.equal(vr.warned, vr.notes.reduce((s, n) => s + n.warned, 0));
++	});
++
++	// 8. Pure core functions behave without app (bindability sanity).
++	await check('纯函数可独立调用（validateNoteContent / planRecordImportContent）', () => {
++		const report = validateNoteContent(
++			'x.md',
++			fence('stock-record', ['buy,2026-07-02,1800,300,5.02']),
++			{ stock_code: '600519', tags: [STOCK_TAG], [ALERT_BELOW_FIELD]: '12.5', [ALERT_REASON_FIELD]: '测试' },
++		);
++		assert.equal(report.kind, 'stock');
++		assert.equal(report.failed, 0);
++		assert.equal(report.blocks[0].recordCount, 1);
++		const p = planRecordImportContent('x.md', fence('fund-record', []), 'fund', [
++			{ type: 'buy', date: '2026-07-01', amount: '100' },
++		]);
++		assert.equal(p.toAdd.length, 1);
++		assert.equal(p.insertionGroups[0].anchorText.startsWith('```'), true);
++		assert.ok(p.insertionGroups[0].newLines[0].startsWith('buy,2026-07-01,100'));
++		// CRLF 笔记写回后仍为 CRLF（块外逐字保留换行风格）；仅删除符号的伪数字按空值拦截
++		const crlf = ['---', '# CRLF 基金', '```fund-record', '```', ''].join('\r\n');
++		const plan = planRecordImportContent('crlf.md', crlf, 'fund', [
++			{ type: 'buy', date: '2026-07-01', amount: '100' },
++		]);
++		const out = applyImportPlanToContent(crlf, plan);
++		assert.ok(out.includes('\r\n\r\nbuy,2026-07-01,100,,,\r\n'));
++		assert.equal(out.replace(/\r\n/g, '').includes('\n'), false, 'CRLF 文档不应混入 LF');
++		const badNum = planRecordImportContent('x.md', fence('fund-record', []), 'fund', [
++			{ type: 'buy', date: '2026-07-01', amount: '¥' },
++		]);
++		assert.equal(badNum.blocked[0].code, 'EMPTY_VALUE');
++		const zeroAmount = planRecordImportContent('x.md', fence('fund-record', []), 'fund', [
++			{ type: 'buy', date: '2026-07-01', amount: '0' },
++		]);
++		assert.equal(zeroAmount.blocked[0].code, 'EMPTY_VALUE', '金额 0 视为空值，不得写出空记录');
++	});
++} catch (e) {
++	log(`ERROR: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
++} finally {
++	finish();
++}

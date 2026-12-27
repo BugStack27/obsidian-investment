@@ -1,10 +1,15 @@
 import { MarkdownView, Notice, Plugin, TAbstractFile, TFile, TFolder, setIcon } from 'obsidian';
+import { createPublicApi, type InvestmentPublicApi } from './api/public-api';
 import { InvestmentDataStore, type StoreSnapshot } from './data/investmentStore';
 import { todayProfitDateLabel } from './services/portfolioOverview';
 import { activePositionTarget } from './services/positionTargets';
 import { resolveAvailableShares } from './services/positionHolding';
 import { type SignalStatus, isSignalWindow } from './services/signalAlerts';
 import { searchFunds, searchStocks, setCacheHours } from './services/stockSdk';
+import {
+	buildInvestmentNoteContent,
+	safeNoteBase,
+} from './services/noteCreation';
 import { DEFAULT_SETTINGS, InvestmentSettingTab, InvestmentSettings } from './settings';
 import { RECORD_BLOCK_LANG, STOCK_RECORD_BLOCK_LANG } from './types';
 import { ChannelModal } from './ui/channelModal';
@@ -33,6 +38,8 @@ export default class InvestmentPlugin extends Plugin {
 	settings!: InvestmentSettings;
 	/** 全项目数据流中枢：统一缓存净值/估值/卡片/汇总/信号，各视图订阅快照渲染 */
 	store!: InvestmentDataStore;
+	/** 供 Obsidian 官方 CLI eval 调用的公共 API（只读查询 + 受限记录写入） */
+	api!: InvestmentPublicApi;
 
 	private statusEl: HTMLElement | null = null;
 	private todayUnsub: (() => void) | null = null;
@@ -46,6 +53,7 @@ export default class InvestmentPlugin extends Plugin {
 		await this.loadSettings();
 		setCacheHours(this.settings.navCacheHours);
 		this.store = new InvestmentDataStore(this);
+		this.api = createPublicApi(this);
 
 		registerRecordBlock(this);
 		registerStockRecordBlock(this);
@@ -278,7 +286,7 @@ export default class InvestmentPlugin extends Plugin {
 	}
 
 	private async createFundNote(folder: TFolder, pick: SearchPick): Promise<void> {
-		const safe = (pick.name || pick.code).replace(/[\\/:*?"<>|]/g, ' ').trim() || pick.code;
+		const safe = safeNoteBase(pick.name, pick.code);
 		const dir = folder.path === '/' ? '' : folder.path;
 		let fileName = `${safe}.md`;
 		let i = 2;
@@ -287,18 +295,7 @@ export default class InvestmentPlugin extends Plugin {
 			i++;
 		}
 
-		const content = [
-			'---',
-			`fund_code: "${pick.code}"`,
-			'tags:',
-			'  - fund-investment',
-			'---',
-			'',
-			`# ${pick.name}`,
-			'',
-			FUND_RECORD_BLOCK_TEMPLATE,
-			'',
-		].join('\n');
+		const content = buildInvestmentNoteContent('fund', pick.code, pick.name || pick.code);
 
 		await this.app.vault.create(`${dir}/${fileName}`, content);
 		const created = this.app.vault.getAbstractFileByPath(`${dir}/${fileName}`);
@@ -312,7 +309,7 @@ export default class InvestmentPlugin extends Plugin {
 	}
 
 	private async createStockNote(folder: TFolder, pick: SearchPick): Promise<void> {
-		const safe = (pick.name || pick.code).replace(/[\\/:*?"<>|]/g, ' ').trim() || pick.code;
+		const safe = safeNoteBase(pick.name, pick.code);
 		const dir = folder.path === '/' ? '' : folder.path;
 		let fileName = `${safe}.md`;
 		let i = 2;
@@ -321,18 +318,7 @@ export default class InvestmentPlugin extends Plugin {
 			i++;
 		}
 
-		const content = [
-			'---',
-			`stock_code: "${pick.code}"`,
-			'tags:',
-			'  - stock-investment',
-			'---',
-			'',
-			`# ${pick.name}`,
-			'',
-			STOCK_RECORD_BLOCK_TEMPLATE,
-			'',
-		].join('\n');
+		const content = buildInvestmentNoteContent('stock', pick.code, pick.name || pick.code);
 
 		await this.app.vault.create(`${dir}/${fileName}`, content);
 		const created = this.app.vault.getAbstractFileByPath(`${dir}/${fileName}`);

@@ -13,13 +13,14 @@ function isBlankOrComment(line: string): boolean {
 	return t.length === 0 || t.startsWith('#');
 }
 
-const RECORD_TYPES = ['buy', 'sell', 'dividend'];
+/** 记录类型白名单（大小写不敏感）；类型别名映射见 services/recordImport.ts */
+export const RECORD_TYPES = ['buy', 'sell', 'dividend'] as const;
 
 /** 长得像日期的单元格，用于识别"列错位"与"疑似记录行" */
 const DATE_LIKE = /\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/;
 
 function isKnownType(v: string | undefined): boolean {
-	return RECORD_TYPES.includes((v ?? '').trim().toLowerCase());
+	return (RECORD_TYPES as readonly string[]).includes((v ?? '').trim().toLowerCase());
 }
 
 /**

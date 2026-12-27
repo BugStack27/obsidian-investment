@@ -16,7 +16,11 @@ export interface FundHoldingRow {
 	active: boolean;
 }
 
-const HOLDING_HEADER = '编码,名称,比例,当前持仓';
+/** fund-holding 列标题（数据列顺序：编码,名称,比例,当前持仓） */
+export const HOLDING_HEADER = '编码,名称,比例,当前持仓';
+
+/** fund-holding 第 4 列视为「当前持仓」的取值（大小写不敏感，其余均判否） */
+export const HOLDING_ACTIVE_VALUES = ['y', 'yes', 'true', '1', '是'];
 
 /** 归一化股票代码：取数字后 6 位（容忍 sh600519 等前缀）；无法得到 6 位返回 null */
 export function normalizeHoldingCode(raw: string): string | null {
@@ -32,7 +36,8 @@ function toRatio(v: string | undefined): number | null {
 }
 
 function isActiveValue(v: string | undefined): boolean {
-	return /^(y|yes|true|1|是)$/i.test((v ?? '').trim());
+	const lower = (v ?? '').trim().toLowerCase();
+	return HOLDING_ACTIVE_VALUES.includes(lower);
 }
 
 /**
@@ -90,13 +95,17 @@ export async function writeHoldingRows(app: App, filePath: string, rows: FundHol
 	if (!(file instanceof TFile)) throw new Error('找不到基金笔记文件');
 	const inner = serializeHoldingRows(rows).split('\n');
 	await app.vault.process(file, (content) => {
+		const eol = content.includes('\r\n') ? '\r\n' : '\n';
 		const normalized = content.replace(/\r\n/g, '\n');
 		const lines = normalized.split('\n');
 		const block = findBlockRange(lines, HOLDING_BLOCK_LANG);
+		let next: string;
 		if (block) {
-			return [...lines.slice(0, block.innerStart), ...inner, ...lines.slice(block.innerEnd)].join('\n');
+			next = [...lines.slice(0, block.innerStart), ...inner, ...lines.slice(block.innerEnd)].join('\n');
+		} else {
+			const sep = normalized.length === 0 || normalized.endsWith('\n') ? '\n' : '\n\n';
+			next = `${normalized}${sep}\`\`\`${HOLDING_BLOCK_LANG}\n${inner.join('\n')}\n\`\`\`\n`;
 		}
-		const sep = normalized.length === 0 || normalized.endsWith('\n') ? '\n' : '\n\n';
-		return `${normalized}${sep}\`\`\`${HOLDING_BLOCK_LANG}\n${inner.join('\n')}\n\`\`\`\n`;
+		return eol === '\r\n' ? next.replace(/\n/g, '\r\n') : next;
 	});
 }

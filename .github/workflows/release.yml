@@ -45,7 +45,7 @@ jobs:
                   tag="${GITHUB_REF#refs/tags/}"
 
                   gh release create "$tag" \
-                    --title="Investment Tracker $tag" \
+                    --title="BS Investment Tracker $tag" \
                     --notes-from-tag \
                     --draft \
                     main.js manifest.json ${{ steps.styles.outputs.exists == 'true' && 'styles.css' || '' }}

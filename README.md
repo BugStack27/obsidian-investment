@@ -1,4 +1,4 @@
-# Investment Tracker
+# BS Investment Tracker
 
 An Obsidian plugin that records fund and A-share trades directly inside your notes as `fund-record` / `stock-record` code blocks, renders each block as an editable table, computes holdings and profit, and shows net-value / K-line charts plus buy-sell signal hints in a sidebar view. Quotes and NAV history come from [stock-sdk](https://stock-sdk.linkdiary.cn) (public East Money / Sina endpoints).
 
@@ -21,11 +21,11 @@ Install through [BRAT](https://github.com/TfTHacker/obsidian42-brat):
 1. In **Settings → Community plugins**, turn off restricted mode, then install and enable **BRAT**.
 2. Open the **BRAT** settings and choose **Add beta plugin**.
 3. Enter the repository: `BugStack27/obsidian-investment`
-4. Confirm, wait for BRAT to fetch the latest release, then enable **Investment Tracker** in **Settings → Community plugins**.
+4. Confirm, wait for BRAT to fetch the latest release, then enable **BS Investment Tracker** in **Settings → Community plugins**.
 
-Manual install: download `main.js`, `manifest.json` and `styles.css` from [Releases](https://github.com/BugStack27/obsidian-investment/releases), put them in `<vault>/.obsidian/plugins/investment-tracker/`, restart Obsidian and enable the plugin.
+Manual install: download `main.js`, `manifest.json` and `styles.css` from [Releases](https://github.com/BugStack27/obsidian-investment/releases), put them in `<vault>/.obsidian/plugins/bs-investment-tracker/`, restart Obsidian and enable the plugin.
 
-> Upgrading from a build that used the previous plugin ID: rename `<vault>/.obsidian/plugins/obsidian-investment/` to `investment-tracker`; the plugin's `data.json` moves with the folder.
+> Upgrading from a build that used a previous plugin ID (`obsidian-investment` or `investment-tracker`): rename that folder under `<vault>/.obsidian/plugins/` to `bs-investment-tracker`; the plugin's `data.json` moves with the folder.
 
 > BRAT installs a published release. If the release is still a draft, publish it first.
 
@@ -56,6 +56,8 @@ Fund records use `type,date,amount[,shares][,fee][,note]`; stock records use `ty
 | --- | --- | --- |
 | 净值缓存时长 | 6 hours | How long NAV results stay in the in-memory cache (1–24 hours) |
 | 基金/股票笔记默认打开模式 | Off | Whether the plugin opens fund / stock notes in source mode (on) or preview mode (off) |
+| 基金笔记默认目录 | Empty | Default vault folder `createInvestmentNote` uses for fund notes when `folderPath` is omitted |
+| 股票笔记默认目录 | Empty | Default vault folder `createInvestmentNote` uses for stock notes when `folderPath` is omitted |
 
 Settings are stored in the plugin's `data.json` and are searchable in Obsidian's settings search (Obsidian 1.13.0 and later).
 
@@ -76,6 +78,38 @@ Settings are stored in the plugin's `data.json` and are searchable in Obsidian's
 - Network access is needed for quotes, NAV history and search. Records stay in your notes and remain readable offline; charts and profit fall back to cached or last-known values.
 - Settings use the declarative settings API on Obsidian 1.13.0 and later, and fall back to the classic settings tab on older versions.
 
+## CLI / public API (for external agents)
+
+The plugin exposes its own parsers, validation, portfolio snapshot and import planner through Obsidian's official CLI `obsidian eval`, using the same self-discovery convention as `content-extra-render` and `moyu-mode`. External agents call the plugin instead of keeping a second copy of the note format or import rules.
+
+Prerequisites: Obsidian 1.12+ with **Settings → General → Advanced → Command line interface** enabled, and `cd` into the target vault root (`eval` matches the vault by current working directory).
+
+```powershell
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+obsidian eval "code=typeof app.plugins.plugins['bs-investment-tracker']?.api?.tools === 'function'"
+obsidian eval "code=app.plugins.plugins['bs-investment-tracker'].api.tools()"
+```
+
+`tools()` returns 11 descriptors with the fixed 8-field shape (`name`, `description`, `api`, `signature`, `parameters`, `returns`, `async`, `cli`). Tools with parameters use `{{name}}` placeholders in `api` and `cli`; substitute them according to `parameters` before running. In PowerShell keep outer double quotes and JS single quotes inside `code=`.
+
+| Tool | Purpose |
+|------|---------|
+| `tools` | Self-discovery catalog (including itself) |
+| `describeContract` | Note contract derived from plugin constants: note identification, fence languages/attributes, record columns/types/aliases, date/CSV rules, `fund-holding` columns, price-alert threshold rules and profit semantics |
+| `validateNote(path?)` | Single validation entry for a note's identification and every `fund-record` / `stock-record` / `fund-holding` block; empty `path` uses the active file |
+| `listInvestmentNotes(kind?)` | List fund/stock notes with code, name, path, block presence, alert config and `shadowed` flag for duplicate codes |
+| `getPortfolio()` | Read-only snapshot of the data store: overview, cards, stocks, pending records, failed funds, price alerts, signals and recent trades |
+| `planRecordImport(notePath, rows)` | Read-only planner: status gating, normalization, duplicate/conflict detection and insertion groups; never writes |
+| `applyRecordImport(notePath, rows)` | Append `toAdd` rows to the **first** matching record block; preserves fence attributes and everything outside the block, idempotent, refuses conflicts |
+| `setStockPriceAlert(notePath, below, reason?)` | Set or clear the price-drop alert: writes `stock_alert_below` / `stock_alert_reason` in the stock note frontmatter; pass `null` as `below` to clear |
+| `createInvestmentNote(kind, code, name?, folderPath?)` | Create a fund/stock note from the plugin template; rejects duplicate codes; folder = `folderPath` → default folder setting → `FOLDER_REQUIRED`; folder must exist |
+| `writeHoldingRows(notePath, rows)` | Replace the whole `fund-holding` block (appends if missing); validates every row, 6-digit codes, ratio and active flag before writing |
+| `validateVaultNotes()` | Validate every fund/stock note in the vault: totals, per-note reports for notes with issues, duplicate-code list |
+
+Write boundary: four methods write anything — `applyRecordImport` (inner lines of the first `fund-record` / `stock-record` block), `setStockPriceAlert` (two alert fields in a stock note's frontmatter), `createInvestmentNote` (a new note file only) and `writeHoldingRows` (the `fund-holding` block inner). None touches other blocks, settings or other files. `eval` itself has no sandbox and runs with plugin privileges, so only call trusted expressions.
+
+The API contract and verification entry live in `doc/cli-public-api.md` and `target/review/cli-public-api/verify.mjs` (`node target/review/cli-public-api/verify.mjs`).
+
 ## Development
 
 ```bash
@@ -87,7 +121,7 @@ npm run lint    # ESLint
 
 Source lives in `src/`; the build output is `main.js` (not committed).
 
-For local debugging, copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/investment-tracker/` and reload Obsidian.
+For local debugging, copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/bs-investment-tracker/` and reload Obsidian.
 
 ## Release
 
@@ -197,6 +231,8 @@ sell,2026-07-20,3000,50
 ### 设置
 - **净值缓存时长**：stock-sdk 净值结果的内存缓存小时数（默认 6h）。
 - **基金/股票笔记默认打开模式**：通过插件进入基金 / 股票笔记时用**编辑模式**还是**阅读模式**（默认：关闭 = 阅读/预览模式，开启 = 编辑/源码模式；手动切换不受影响）。
+- **基金笔记默认目录**：CLI 工具 `createInvestmentNote` 未传 `folderPath` 时基金笔记的存放目录（库内相对路径，默认空）。
+- **股票笔记默认目录**：CLI 工具 `createInvestmentNote` 未传 `folderPath` 时股票笔记的存放目录（库内相对路径，默认空）。
 
 设置保存在插件的 `data.json` 中；Obsidian 1.13.0 及以上版本会把它们编入设置搜索。
 
@@ -207,11 +243,11 @@ sell,2026-07-20,3000,50
 1. 在 **设置 → 第三方插件** 中关闭受限模式，安装并启用 **BRAT**。
 2. 打开 **BRAT** 设置，选择 **Add beta plugin**。
 3. 填入仓库地址：`BugStack27/obsidian-investment`
-4. 确认并等待 BRAT 拉取最新 Release，然后在 **设置 → 第三方插件** 中启用 **Investment Tracker**。
+4. 确认并等待 BRAT 拉取最新 Release，然后在 **设置 → 第三方插件** 中启用 **BS Investment Tracker**。
 
-手动安装：从 [Releases](https://github.com/BugStack27/obsidian-investment/releases) 下载 `main.js`、`manifest.json`、`styles.css`，放入 `<库>/.obsidian/plugins/investment-tracker/`，重启 Obsidian 后启用。
+手动安装：从 [Releases](https://github.com/BugStack27/obsidian-investment/releases) 下载 `main.js`、`manifest.json`、`styles.css`，放入 `<库>/.obsidian/plugins/bs-investment-tracker/`，重启 Obsidian 后启用。
 
-> 使用过旧插件标识的库：把 `<库>/.obsidian/plugins/obsidian-investment/` 目录改名为 `investment-tracker`，设置文件 `data.json` 随目录一起迁移。
+> 使用过旧插件标识的库（`obsidian-investment` 或 `investment-tracker`）：把 `<库>/.obsidian/plugins/` 下对应目录改名为 `bs-investment-tracker`，设置文件 `data.json` 随目录一起迁移。
 
 > BRAT 安装的是已发布的 Release。如果 Release 仍是 draft，需要先手动发布。
 
@@ -232,6 +268,38 @@ sell,2026-07-20,3000,50
 - 行情、净值与搜索需要联网；记录本身只存在笔记里，离线时仍可读，图表与收益回退到缓存或最近一次的数据。
 - 设置页在 Obsidian 1.13.0 及以上使用声明式设置（可被设置搜索检索），更早的版本回退到经典设置页。
 
+### CLI / 公共 API（供外部 Agent 调用）
+
+插件通过 Obsidian 官方 CLI `obsidian eval` 暴露自身的解析、校验、组合快照与导入规划能力，自发现约定与 `content-extra-render`、`moyu-mode` 一致；外部 Agent 直接调用插件，不再在 skill 里另抄一份笔记格式与导入规则。
+
+前提：Obsidian 1.12+ 且开启 **设置 → 通用 → 高级 → 命令行接口**；先在目标仓库根目录执行命令（`eval` 按当前工作目录匹配仓库）。
+
+```powershell
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+obsidian eval "code=typeof app.plugins.plugins['bs-investment-tracker']?.api?.tools === 'function'"
+obsidian eval "code=app.plugins.plugins['bs-investment-tracker'].api.tools()"
+```
+
+`tools()` 返回 11 条 8 字段描述符（`name`、`description`、`api`、`signature`、`parameters`、`returns`、`async`、`cli`）；带参工具的 `api` / `cli` 用 `{{参数名}}` 占位，按 `parameters` 替换后调用。PowerShell 外层用双引号、`code=` 内 JS 用单引号。
+
+| 工具 | 用途 |
+|------|------|
+| `tools` | 自发现清单（含自身） |
+| `describeContract` | 由插件真实常量派生的笔记契约：笔记识别、受管块与围栏属性、record 列/类型/别名、日期与 CSV 规则、`fund-holding` 列、价格提醒阈值规则与收益口径 |
+| `validateNote(path?)` | 唯一校验入口：校验笔记识别与全部 `fund-record` / `stock-record` / `fund-holding` 块；`path` 留空取当前激活笔记 |
+| `listInvestmentNotes(kind?)` | 列出基金/股票笔记的代码、名称、路径、块是否存在、提醒配置与重复代码的 `shadowed` 标记 |
+| `getPortfolio()` | 只读读取数据中枢快照：总览、基金/股票卡片、待确认记录、加载失败基金、价格提醒、信号与近期操作 |
+| `planRecordImport(notePath, rows)` | 只读导入规划：状态拦截、归一化、去重/冲突与插入锚点分组，不写笔记 |
+| `applyRecordImport(notePath, rows)` | 把 `toAdd` 追加进**第一个**匹配的 record 代码块；保留围栏属性与块外全文，幂等，存在冲突时拒绝写入 |
+| `setStockPriceAlert(notePath, below, reason?)` | 设置或清除价格下破提醒：写股票笔记 frontmatter 的 `stock_alert_below` / `stock_alert_reason`；`below` 传 `null` 清除 |
+| `createInvestmentNote(kind, code, name?, folderPath?)` | 按插件模板新建基金/股票笔记；拒绝同代码重复笔记；目录 = `folderPath` → 设置默认目录 → `FOLDER_REQUIRED`；目录必须已存在 |
+| `writeHoldingRows(notePath, rows)` | 整体替换 `fund-holding` 块（无块则文末追加）；代码取 6 位、比例与当前持仓校验通过才写入，任一行非法整批不写 |
+| `validateVaultNotes()` | 全库校验基金/股票笔记：汇总总数、有问题的笔记报告与重复代码列表 |
+
+写入边界：四个方法会写内容——`applyRecordImport`（第一个 `fund-record` / `stock-record` 块内部的行）、`setStockPriceAlert`（股票笔记 frontmatter 两个提醒字段）、`createInvestmentNote`（仅新建一篇笔记）与 `writeHoldingRows`（`fund-holding` 块内部）；都不碰其他块、设置或其他文件。`eval` 本身无沙箱、权限等同插件，只调用可信表达式。
+
+契约与验证入口：`doc/cli-public-api.md`、`target/review/cli-public-api/verify.mjs`（运行 `node target/review/cli-public-api/verify.mjs`）。
+
 ### 开发
 
 ```bash
@@ -243,7 +311,7 @@ npm run lint    # ESLint 检查
 
 源码位于 `src/`，构建产物为 `main.js`（不纳入版本控制）。
 
-本地调试时，把 `main.js`、`manifest.json`、`styles.css` 复制到 `<库>/.obsidian/plugins/investment-tracker/`，重载 Obsidian 即可。
+本地调试时，把 `main.js`、`manifest.json`、`styles.css` 复制到 `<库>/.obsidian/plugins/bs-investment-tracker/`，重载 Obsidian 即可。
 
 ### 发布
 

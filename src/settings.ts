@@ -25,6 +25,22 @@ export interface InvestmentSettings {
 	signalStatusRecord?: SignalStatusRecord;
 	/** 当日已通知过的价格提醒代码：recordDate 不一致时全部失效 */
 	priceAlertNotifyRecord?: PriceAlertNotifyRecord;
+	/** CLI createInvestmentNote 的基金笔记默认目录（库内相对路径，空=未设置） */
+	fundFolder: string;
+	/** CLI createInvestmentNote 的股票笔记默认目录（库内相对路径，空=未设置） */
+	stockFolder: string;
+}
+
+/** 归一化设置里的默认目录：\ 转 /、去首尾与重复 /；含 .. 返回 null（不写入） */
+export function normalizeSettingFolder(raw: unknown): string | null {
+	if (typeof raw !== 'string') return null;
+	const parts = raw
+		.trim()
+		.replace(/\\/g, '/')
+		.split('/')
+		.filter((part) => part.length > 0 && part !== '.');
+	if (parts.some((part) => part === '..')) return null;
+	return parts.join('/');
 }
 
 export const DEFAULT_SETTINGS: InvestmentSettings = {
@@ -34,6 +50,8 @@ export const DEFAULT_SETTINGS: InvestmentSettings = {
 	trendChannelConfig: {},
 	signalStatusRecord: { recordDate: '' },
 	priceAlertNotifyRecord: { recordDate: '', codes: [] },
+	fundFolder: '',
+	stockFolder: '',
 };
 
 /**
@@ -67,6 +85,16 @@ export class InvestmentSettingTab extends PluginSettingTab {
 				desc: '通过插件打开基金/股票笔记（从侧栏"全部基金"卡片点击、"近期操作"列表点击、或"添加基金/股票"新建后）时，默认使用编辑模式还是阅读模式；开启 = 编辑模式，关闭 = 阅读模式。',
 				control: { type: 'toggle', key: 'openFundInEdit' },
 			},
+			{
+				name: '基金笔记默认目录',
+				desc: '通过命令行接口新建基金笔记、未传目录参数时的存放目录（库内相对路径）；留空表示未设置，调用时必须显式传入目录。',
+				control: { type: 'folder', key: 'fundFolder', includeRoot: false },
+			},
+			{
+				name: '股票笔记默认目录',
+				desc: '通过命令行接口新建股票笔记、未传目录参数时的存放目录（库内相对路径）；留空表示未设置，调用时必须显式传入目录。',
+				control: { type: 'folder', key: 'stockFolder', includeRoot: false },
+			},
 		];
 	}
 
@@ -77,6 +105,10 @@ export class InvestmentSettingTab extends PluginSettingTab {
 				return settings.navCacheHours;
 			case 'openFundInEdit':
 				return settings.openFundInEdit;
+			case 'fundFolder':
+				return settings.fundFolder;
+			case 'stockFolder':
+				return settings.stockFolder;
 			default:
 				return undefined;
 		}
@@ -97,6 +129,18 @@ export class InvestmentSettingTab extends PluginSettingTab {
 			case 'openFundInEdit':
 				settings.openFundInEdit = Boolean(value);
 				break;
+			case 'fundFolder': {
+				const folder = normalizeSettingFolder(value);
+				if (folder == null) return;
+				settings.fundFolder = folder;
+				break;
+			}
+			case 'stockFolder': {
+				const folder = normalizeSettingFolder(value);
+				if (folder == null) return;
+				settings.stockFolder = folder;
+				break;
+			}
 			default:
 				return;
 		}
@@ -132,6 +176,24 @@ export class InvestmentSettingTab extends PluginSettingTab {
 					.onChange(async (value) => {
 						await this.applyChange('openFundInEdit', value);
 					}),
+			);
+
+		new Setting(containerEl)
+			.setName('基金笔记默认目录')
+			.setDesc('通过命令行接口新建基金笔记、未传目录参数时的存放目录（库内相对路径）；留空表示未设置。')
+			.addText((text) =>
+				text.setValue(this.plugin.settings.fundFolder).onChange(async (value) => {
+					await this.applyChange('fundFolder', value);
+				}),
+			);
+
+		new Setting(containerEl)
+			.setName('股票笔记默认目录')
+			.setDesc('通过命令行接口新建股票笔记、未传目录参数时的存放目录（库内相对路径）；留空表示未设置。')
+			.addText((text) =>
+				text.setValue(this.plugin.settings.stockFolder).onChange(async (value) => {
+					await this.applyChange('stockFolder', value);
+				}),
 			);
 	}
 }

@@ -6,6 +6,7 @@ import {
 	type PriceAlertSnapshot,
 } from '../utils/priceAlertCalc';
 import { fmtMoney, fmtPercent, profitColor } from '../utils/format';
+import { applyPriceAlertFrontmatter } from '../utils/frontmatter';
 import { openTradeNote } from './tradeList';
 
 /** 设置弹窗的标的：配置来自股票笔记 frontmatter，保存也写回该笔记 */
@@ -241,10 +242,7 @@ export class PriceAlertEditModal extends Modal {
 		const reason = this.reasonInput.trim();
 		try {
 			await this.plugin.app.fileManager.processFrontMatter(file, (frontmatter) => {
-				const fm = frontmatter as Record<string, unknown>;
-				fm.stock_alert_below = below;
-				if (reason) fm.stock_alert_reason = reason;
-				else delete fm.stock_alert_reason;
+				applyPriceAlertFrontmatter(frontmatter as Record<string, unknown>, below, reason);
 			});
 			new Notice(`已更新 ${this.target.name} 的价格提醒`);
 			this.close();
@@ -261,9 +259,7 @@ export class PriceAlertEditModal extends Modal {
 		}
 		try {
 			await this.plugin.app.fileManager.processFrontMatter(file, (frontmatter) => {
-				const fm = frontmatter as Record<string, unknown>;
-				delete fm.stock_alert_below;
-				delete fm.stock_alert_reason;
+				applyPriceAlertFrontmatter(frontmatter as Record<string, unknown>, null);
 			});
 			new Notice(`已关闭 ${this.target.name} 的价格提醒`);
 			this.close();

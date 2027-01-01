@@ -23,8 +23,9 @@ import { registerRecordBlock } from './ui/recordBlock';
 import { SearchModal, type SearchPick } from './ui/searchModal';
 import { SignalModal } from './ui/signalModal';
 import { registerStockRecordBlock } from './ui/stockRecordBlock';
+import { createSummaryHoverCard, type SummaryHoverCard } from './ui/statusSummaryPopover';
 import { openTradeNote } from './ui/tradeList';
-import { fmtMoney, fmtPercent, fmtSignedMoney, profitColor } from './utils/format';
+import { fmtMoney, fmtSignedMoney, profitColor } from './utils/format';
 import { isFundNote, isStockNote, readFundNoteInfo, readStockNoteInfo } from './utils/frontmatter';
 import { appendTxToFile } from './utils/recordMutation';
 import type { PriceAlertItem } from './utils/priceAlertCalc';
@@ -43,6 +44,8 @@ export default class InvestmentPlugin extends Plugin {
 
 	private statusEl: HTMLElement | null = null;
 	private todayUnsub: (() => void) | null = null;
+	/** 状态栏「今日盈亏」悬浮明细窗（总资产 / 累计收益 / 年化） */
+	private summaryHover: SummaryHoverCard | null = null;
 	private storeTimer: number | null = null;
 	/** 最近一次是否处于信号统计窗口（≥13:00），用于跨过 13:00 时首次显示信号徽标 */
 	private lastWindowIn = false;
@@ -333,6 +336,8 @@ export default class InvestmentPlugin extends Plugin {
 
 	private setupStatusBar(): void {
 		this.statusEl = this.addStatusBarItem();
+		this.summaryHover = createSummaryHoverCard();
+		this.register(() => this.summaryHover?.destroy());
 		// 订阅数据流中枢：full/status 重建状态栏；estimate 由共享"今日"输出位原地更新
 		this.store.subscribe((s) => this.onStoreSnapshot(s));
 
@@ -363,6 +368,7 @@ export default class InvestmentPlugin extends Plugin {
 		// 盘中估值刷新：今日金额由共享输出位原地更新；仅跨过 13:00 时重建一次，使信号徽标首次出现
 		if (s.change === 'estimate') {
 			if (crossedWindow) this.renderStatusBar(s);
+			else this.summaryHover?.update(s.overview);
 			return;
 		}
 		this.renderStatusBar(s);
@@ -428,6 +434,8 @@ export default class InvestmentPlugin extends Plugin {
 			this.todayUnsub();
 			this.todayUnsub = null;
 		}
+		// 状态栏即将重建（锚点节点被替换），先收起悬浮明细窗
+		this.summaryHover?.hide();
 		el.empty();
 
 		const hasStock = s.overview.stockCount > 0 || s.overview.unpricedStockCount > 0;
@@ -445,32 +453,11 @@ export default class InvestmentPlugin extends Plugin {
 		}
 
 		const { overview, signals } = s;
-		el.createSpan({
-			text: `总资产 ${fmtMoney(overview.totalAssets)}`,
-			cls: 'inv-sb-seg',
-			attr: { title: '总资产 = 基金市值 + 股票市值' },
-		});
-		const profit = el.createSpan({
-			text: `累计收益 ${fmtMoney(overview.totalProfit)}`,
-			cls: 'inv-sb-seg',
-			attr: { title: '累计收益 = 基金累计收益 + 股票累计收益' },
-		});
-		profit.style.color = profitColor(overview.totalProfit);
-		// 年化与今日盈亏仅统计基金：没有基金持仓时不显示，含股票时由 title 注明口径
+		// 状态栏只保留今日收益；总资产 / 累计收益 / 年化移到悬浮明细窗（今日盈亏仅统计基金，无基金持仓时不显示）
 		if (overview.fundCount > 0) {
-			const ann = el.createSpan({
-				text: `年化 ${fmtPercent(overview.annualized, 2, true)}`,
-				cls: 'inv-sb-seg',
-				attr: { title: '年化仅统计基金，股票不计入' },
-			});
-			ann.style.color = profitColor(overview.annualized);
-
 			// 本日收益：标签跟随行情日期（当日显示「今日」，净值口径回退时显示该净值日 MM-DD）；
 			// 交易时段由数据流共享输出位用估值口径原地刷新（含标签）
-			const today = el.createSpan({
-				cls: 'inv-sb-seg',
-				attr: { title: '今日盈亏仅统计基金，股票不计入' },
-			});
+			const today = el.createSpan({ cls: 'inv-sb-seg inv-sb-today' });
 			const todayLabel = today.createSpan({
 				text: todayProfitDateLabel(overview.todayProfitDate),
 				cls: 'inv-sb-label',
@@ -478,6 +465,10 @@ export default class InvestmentPlugin extends Plugin {
 			const todayVal = today.createSpan({ text: fmtSignedMoney(overview.todayProfit) });
 			todayVal.style.color = profitColor(overview.todayProfit);
 			this.todayUnsub = this.store.todayMonitor.register({ valueEl: todayVal, labelEl: todayLabel });
+			today.addEventListener('mouseenter', () => {
+				this.summaryHover?.show(today, this.store.snapshot.overview);
+			});
+			today.addEventListener('mouseleave', () => this.summaryHover?.hide());
 		}
 
 		// 有持仓但行情不可用的股票：点名提示，避免资产缺口被静默吞掉

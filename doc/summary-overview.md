@@ -49,7 +49,8 @@ status: accepted
 | `src/ui/fundFailureNotice.ts` | 失败计数行、悬浮菜单与提示条渲染 |
 | `src/ui/summaryCard.ts` | 涨跌幅分母改用 `fundAssets`；含股票计数与口径说明；失败计数行；待确认记录行 |
 | `src/ui/fundView.ts` | 只有股票时也渲染汇总卡；基金后追加股票卡片；全失败时用提示块替代空态 |
-| `src/main.ts` | 状态栏总资产 / 累计收益含股票，年化与今日盈亏保持基金口径并加 `title`；失败行优先级 |
+| `src/main.ts` | 状态栏仅保留今日盈亏，总资产 / 累计收益 / 年化移入悬浮明细窗（`statusSummaryPopover`）；失败行优先级 |
+| `src/ui/statusSummaryPopover.ts` | 状态栏今日盈亏的悬浮明细窗：总资产 / 累计收益 / 年化 / 今日盈亏，含股票口径备注，盘中估值刷新时原地重绘 |
 | `src/ui/recentTradesModal.ts` | 失败提示条与空态文案（今日档 / 近 N 天档分档） |
 | `src/ui/stockRecordBlock.ts`、`styles.css`、`README.md` | 股票卡片、样式与文档口径同步 |
 

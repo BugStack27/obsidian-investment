@@ -190,6 +190,56 @@
 	color: var(--text-muted);
 }
 
+/* 状态栏今日收益：悬浮显示总资产 / 累计收益 / 年化的明细窗 */
+.inv-sb-today {
+	cursor: help;
+}
+
+.inv-sb-pop {
+	position: fixed;
+	z-index: var(--layer-tooltip, 1000);
+	display: none;
+	min-width: 200px;
+	padding: 10px 12px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 8px;
+	background: var(--background-secondary);
+	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+	color: var(--text-normal);
+	font-size: var(--font-ui-small, 12px);
+	line-height: 1.6;
+	pointer-events: none;
+}
+
+.inv-sb-pop.is-visible {
+	display: block;
+}
+
+.inv-sb-pop-row {
+	display: flex;
+	justify-content: space-between;
+	gap: 20px;
+	font-variant-numeric: tabular-nums;
+}
+
+.inv-sb-pop-label {
+	color: var(--text-muted);
+}
+
+.inv-sb-pop-value {
+	font-weight: 600;
+}
+
+.inv-sb-pop-note {
+	margin-top: 6px;
+	color: var(--text-faint);
+	font-size: 0.92em;
+}
+
+.inv-sb-pop-note.is-warning {
+	color: var(--text-warning);
+}
+
 /* 状态栏：未处理买卖信号数字徽标（点击弹出处理弹窗） */
 .inv-sb-signal {
 	display: inline-flex;
